@@ -99,3 +99,12 @@ export const FREE_ROUTE_EVIDENCE: readonly FreeRouteEvidence[] = [
     results: 'Passed streaming, TypeScript, reasoning output, tool round trip and image input on ModelScope free inference.',
   },
 ];
+
+// Ordered by preference for automatic routing. Provider catalogs only refresh these models' routes.
+export const CURATED_CLOUD_MODELS: ReadonlyMap<string, string> = new Map([
+  ['deepseek-ai/deepseek-v4.1-flash-1017', 'DeepSeek V4.1 Flash'],
+  ['qwen/qwen3.8-27b', 'Qwen 3.8 27B'],
+  ['nvidia/nemotron-3-ultra-550b-a55b', 'Nemotron 3 Ultra'],
+  ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'Nemotron 3.5 Super VL'],
+  ['reflection/beam', 'Reflection Beam'],
+]);

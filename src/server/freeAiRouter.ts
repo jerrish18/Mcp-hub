@@ -1,3 +1,4 @@
+import { CURATED_CLOUD_MODELS } from '../config/freeRouteEvidence.ts';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { Router, json } from 'express';
@@ -108,7 +109,8 @@ export function createFreeAiRouter() {
     }
     const abort = new AbortController();
     res.on('close', () => abort.abort());
-    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(isCatalog ? 10_000 : 150_000)]);
+    const signal = isCatalog ? AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]) : abort.signal;
+    if (isInference) res.setTimeout(120_000, () => res.destroy());
     res.set('Cache-Control', 'no-store');
     try {
       if (isCatalog && provider === 'amd') {
@@ -126,9 +128,8 @@ export function createFreeAiRouter() {
         res.json(await upstream.json());
         return;
       }
-      const manualOverride = req.get('X-MCPHub-Manual-Override') === '1' && Boolean(token);
       if (provider === 'gemini') {
-        await relayGeminiInference(endpoint, token, headers, req.body ?? {}, manualOverride, signal, res);
+        res.status(403).json({ error: 'This provider has no route in the verified free shortlist.' });
         return;
       }
       await relayOpenAiInference(
@@ -138,7 +139,6 @@ export function createFreeAiRouter() {
         req.get('X-MCPHub-Account'),
         headers,
         req.body ?? {},
-        manualOverride,
         signal,
         res
       );
@@ -156,49 +156,6 @@ export function createFreeAiRouter() {
   return router;
 }
 
-async function relayGeminiInference(
-  endpoint: string,
-  token: string,
-  headers: Record<string, string>,
-  body: Record<string, unknown>,
-  manualOverride: boolean,
-  signal: AbortSignal,
-  res: import('express').Response,
-) {
-  const modelId = typeof body.model === 'string' ? body.model.trim() : '';
-  const payload = body.payload;
-  if (!modelId || !/^[a-zA-Z0-9._:-]{1,128}$/.test(modelId) || !payload || typeof payload !== 'object') {
-    res.status(400).json({ error: 'Invalid Gemini inference payload.' });
-    return;
-  }
-  if (!manualOverride) {
-    const evidence = evidenceFor({ provider: 'gemini', modelId });
-    if (!evidence) {
-      res.status(403).json({ error: 'This provider route has not passed free access verification.' });
-      return;
-    }
-  }
-  const upstreamUrl = `${endpoint}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse`;
-  const upstream = await fetch(upstreamUrl, {
-    method: 'POST',
-    headers,
-    signal,
-    redirect: 'error',
-    body: JSON.stringify(payload),
-  });
-  for (const name of ['retry-after', 'x-ratelimit-remaining-requests']) {
-    const value = upstream.headers.get(name);
-    if (value) res.set(name, value);
-  }
-  if (!upstream.ok || !upstream.body) {
-    const detail = await readSafeUpstreamError(upstream, token);
-    res.status(upstream.ok ? 502 : upstream.status).json({ error: detail || 'Gemini could not complete the request.' });
-    return;
-  }
-  res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
-  Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream<Uint8Array>).on('error', () => res.destroy()).pipe(res);
-}
-
 async function relayOpenAiInference(
   provider: Exclude<CloudProvider, 'gemini'>,
   endpoint: string,
@@ -206,7 +163,6 @@ async function relayOpenAiInference(
   cloudflareAccountId: string | undefined,
   headers: Record<string, string>,
   body: Record<string, unknown>,
-  manualOverride: boolean,
   signal: AbortSignal,
   res: import('express').Response,
 ) {
@@ -216,26 +172,23 @@ async function relayOpenAiInference(
     return;
   }
 
-  let effectiveMaxOutput: number | undefined;
-  if (!manualOverride) {
-    const evidence = evidenceFor({ provider, modelId });
-    if (!evidence) {
-      res.status(403).json({ error: 'This provider route has not passed free access verification.' });
-      return;
-    }
-    const rows = await getCachedProviderCatalog(provider, token, cloudflareAccountId, signal);
-    const row = rows.find((entry) => entry.id === modelId);
-    const route = row && catalogRoute(provider, row);
-    if (!route) {
-      res.status(403).json({ error: 'The provider no longer lists this model as eligible for free inference.' });
-      return;
-    }
-    if (body.tools && (!evidence.tools || !route.tools)) {
-      res.status(400).json({ error: 'Tool use is unavailable on this verified route.' });
-      return;
-    }
-    effectiveMaxOutput = route.maxOutput;
+  const evidence = evidenceFor({ provider, modelId });
+  if (!evidence || !CURATED_CLOUD_MODELS.has(evidence.canonicalId)) {
+    res.status(403).json({ error: 'This provider route is outside the verified free shortlist.' });
+    return;
   }
+  const rows = await getCachedProviderCatalog(provider, token, cloudflareAccountId, signal);
+  const row = rows.find((entry) => entry.id === modelId);
+  const route = row && catalogRoute(provider, row);
+  if (!route) {
+    res.status(403).json({ error: 'The provider no longer lists this model as eligible for free inference.' });
+    return;
+  }
+  if (body.tools && (!evidence.tools || !route.tools)) {
+    res.status(400).json({ error: 'Tool use is unavailable on this verified route.' });
+    return;
+  }
+  const effectiveMaxOutput = route.maxOutput;
 
   const requestedMax = typeof body.max_tokens === 'number' && body.max_tokens > 0 ? Math.floor(body.max_tokens) : undefined;
   const cappedMax = requestedMax !== undefined
@@ -267,7 +220,10 @@ async function relayOpenAiInference(
             : {}),
         }),
     ...(body.reasoning !== undefined && provider === 'openrouter' ? { reasoning: body.reasoning } : {}),
-    ...(provider === 'openrouter' && body.provider ? { provider: body.provider } : {}),
+    ...(provider === 'openrouter' ? { provider: {
+      max_price: { prompt: 0, completion: 0, image: 0, request: 0 },
+      require_parameters: true,
+    } } : {}),
   };
 
   const upstream = await fetch(`${endpoint}/chat/completions`, {
@@ -286,6 +242,8 @@ async function relayOpenAiInference(
     res.status(upstream.ok ? 502 : upstream.status).json({ error: detail || 'Provider could not complete the request.' });
     return;
   }
-  res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
+  const contentType = upstream.headers.get('content-type')?.toLowerCase().includes('application/json')
+    ? 'application/json' : 'text/event-stream';
+  res.set({ 'Content-Type': contentType, 'X-Accel-Buffering': 'no' });
   Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream<Uint8Array>).on('error', () => res.destroy()).pipe(res);
 }

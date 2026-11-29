@@ -58,7 +58,7 @@ Local-first **Model Context Protocol (MCP)** and AI workspace for Android/iOS (R
 
 ## How to Get Free API Keys (Zero Cost)
 
-Use **Settings → Provider API keys** for authenticated providers. Kilo Gateway uses anonymous free access. OpenRouter and NVIDIA Build keys can be saved in the existing encrypted vault. Cloud models appear after their exact routes pass live verification and still qualify for no-charge inference. The model selector lists one entry for each model.
+Use **Settings → Provider API keys** for authenticated providers. Kilo Gateway uses anonymous free access. OpenRouter and NVIDIA Build keys can be saved in the existing encrypted vault. The cloud picker contains a five-model shortlist. Each model appears once when at least one of its verified free routes is available. Refreshing checks those routes for eligibility.
 
 Choose **Code** in Chat to prioritize verified coding models for implementation, debugging, and repository work. Coding mode uses your existing MCP tool permissions and approvals.
 

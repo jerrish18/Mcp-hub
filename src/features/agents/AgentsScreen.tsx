@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DEFAULT_MODEL_ID, getModelById, getSelectableModelId } from '../../config/models';
 import { motion } from 'motion/react';
 import {
   BookOpen,
@@ -65,7 +66,8 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
   } = useHubStore();
 
   const providerKeys = useHubStore((state) => state.providerKeys);
-  const allModels = getAvailableModels(providerKeys, dynamicModels, settings.manualModelOverrides ?? []);
+  const providerValidation = useHubStore((state) => state.providerValidation);
+  const allModels = [getModelById(DEFAULT_MODEL_ID), ...getAvailableModels(providerKeys, dynamicModels, [], providerValidation)];
 
   const [searchQuery, setSearchQuery] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | ChatMode>('all');
@@ -77,7 +79,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
   const [icon, setIcon] = useState('bot');
   const [description, setDescription] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
-  const [defaultModelId, setDefaultModelId] = useState(allModels[0]?.id ?? 'gemini-4-hydrogen');
+  const [defaultModelId, setDefaultModelId] = useState(DEFAULT_MODEL_ID);
   const [defaultEffort, setDefaultEffort] = useState<EffortLevel>('medium');
   const [defaultChatMode, setDefaultChatMode] = useState<ChatMode>('professional');
   const [studyInstructions, setStudyInstructions] = useState('');
@@ -112,7 +114,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
     setIcon('bot');
     setDescription('');
     setSystemPrompt('You are a helpful AI assistant inside MCP Hub.');
-    setDefaultModelId(allModels[0]?.id ?? 'gemini-4-hydrogen');
+    setDefaultModelId(DEFAULT_MODEL_ID);
     setDefaultEffort('medium');
     setDefaultChatMode('professional');
     setStudyInstructions('');
@@ -132,7 +134,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
     setIcon(agent.icon);
     setDescription(agent.description);
     setSystemPrompt(agent.systemPrompt);
-    setDefaultModelId(agent.defaultModelId);
+    setDefaultModelId(getSelectableModelId(agent.defaultModelId));
     setDefaultEffort(agent.defaultEffort);
     setDefaultChatMode(agent.defaultChatMode ?? 'professional');
     setStudyInstructions(agent.studyInstructions ?? '');

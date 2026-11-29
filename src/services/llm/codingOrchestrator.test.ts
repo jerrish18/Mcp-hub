@@ -1,3 +1,4 @@
+import { getModelById } from '../../config/models';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {
@@ -287,7 +288,7 @@ test('runAgentLoop performs up to 2 silent self-repair retries when tool call fa
         isFreeTier: true,
       },
     ],
-    manualModelOverrides: ['openai/gpt-oss-120b'],
+    routeFixture: () => [getModelById('openai/gpt-oss-120b')],
     allowLocalTools: false,
     servers: [],
     extraTools: [
@@ -372,7 +373,7 @@ test('compactConversationHistory compacts above 75% budget while pinning active 
   assert.ok(summaryMsg.text.includes('app.js'));
 });
 
-test('linked unverified and expired models are discoverable but never automatically runnable', () => {
+test('expired shortlist routes and saved custom overrides cannot run', () => {
   const expiredAt = Date.now() - 60_000;
   const catalog = {
     keys: {
@@ -404,7 +405,7 @@ test('linked unverified and expired models are discoverable but never automatica
         isFreeTier: true,
       },
       {
-        id: 'minimax/minimax-m3.1-flash',
+        id: 'nvidia/nemotron-3-ultra-550b-a55b',
         provider: 'nvidia',
         label: 'Minimax M3.1 Flash',
         description: 'Expired route cached from earlier session',
@@ -413,7 +414,7 @@ test('linked unverified and expired models are discoverable but never automatica
         routes: [
           {
             provider: 'nvidia',
-            modelId: 'minimaxai/minimax-m3.1-flash',
+            modelId: 'nvidia/nemotron-3-ultra-550b-a55b',
             contextWindow: 1_000_000,
             tools: true,
             images: true,
@@ -459,14 +460,14 @@ test('linked unverified and expired models are discoverable but never automatica
     available, catalog.keys, catalog.dynamicModels, catalog.providerValidation
   );
   const unavailableIds = unavailable.map((entry) => entry.model.id);
-  assert.ok(unavailableIds.includes('minimax/minimax-m3.1-flash'));
-  assert.ok(unavailableIds.includes('gemini-2.5-flash'));
-  assert.ok(unavailableIds.includes('custom/my-nvidia-coder'));
+  assert.ok(unavailableIds.includes('nvidia/nemotron-3-ultra-550b-a55b'));
+  assert.ok(!unavailableIds.includes('gemini-2.5-flash'));
+  assert.ok(!unavailableIds.includes('custom/my-nvidia-coder'));
   assert.ok(!unavailableIds.includes('text-embedding-004'));
 
   const manualModelOverrides = ['custom/my-nvidia-coder'];
   const explicitlyEnabled = getOrchestratorModels({ ...catalog, manualModelOverrides });
-  assert.ok(explicitlyEnabled.some((model) => model.id === manualModelOverrides[0]));
+  assert.ok(!explicitlyEnabled.some((model) => model.id === manualModelOverrides[0]));
   const automatic = resolveCodingRoleModel('coder', undefined, explicitlyEnabled, 'cloud-auto');
   assert.equal(automatic.model.id, 'demo-sandbox');
   assert.deepEqual(automatic.fallbackChain, []);
@@ -475,7 +476,7 @@ test('linked unverified and expired models are discoverable but never automatica
   }), []);
   assert.equal(getFallbackModelCandidates(manualModelOverrides[0], catalog.keys, explicitlyEnabled, {
     manualModelOverrides,
-  })[0]?.upstreamModelId, manualModelOverrides[0]);
+  }).length, 0);
 });
 
 test('Code Orchestrator runs Architect and Coder with verified linked models, skips website artifact hijack, and falls back on 429', async () => {
@@ -487,7 +488,7 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
     if (!init?.method || init.method === 'GET') {
       const hostname = new URL(String(url)).hostname;
       if (hostname.includes('nvidia.com')) {
-        return Response.json({ data: [{ id: 'moonshotai/kimi-k3.1-pro' }, { id: 'minimaxai/minimax-m3.1-flash' }] });
+        return Response.json({ data: [{ id: 'nvidia/nemotron-3-ultra-550b-a55b' }, { id: 'nvidia/nemotron-3.5-super-vl-120b-a12b' }] });
       }
       if (hostname.includes('modelscope.')) {
         return Response.json({ data: [{ id: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', owned_by: 'system' }] });
@@ -526,7 +527,7 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
 
     coderAttempts += 1;
     if (coderAttempts === 1) {
-      // First Coder candidate hits 429; orchestrator fallbackChain should transparently try Kimi/next linked model
+      // First Coder candidate hits 429; orchestrator fallbackChain should transparently try the next linked model
       return new Response(JSON.stringify({ error: { message: 'Rate limit reached' } }), {
         status: 429,
       });
@@ -582,7 +583,7 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
   const choices = getOrchestratorModels({ keys, dynamicModels: models, providerValidation: validation });
   const cloudIds = choices.filter((m) => m.provider !== 'demo').map((model) => model.id).sort();
   assert.deepEqual(cloudIds, [
-    'deepseek-ai/deepseek-v4.1-flash-1017', 'minimax/minimax-m3.1-flash', 'moonshotai/kimi-k3.1-pro'
+    'deepseek-ai/deepseek-v4.1-flash-1017', 'nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b'
   ]);
   const single: CodeOrchestrationSettings = { mode: 'single', roles: { architect: null, coder: null, reviewer: null }, autoRun: false };
   const singleRoles = (['architect', 'coder', 'reviewer'] as const)
@@ -593,9 +594,9 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
   const orchestration: CodeOrchestrationSettings = {
     mode: 'custom',
     roles: {
-      architect: 'moonshotai/kimi-k3.1-pro',
-      coder: 'minimax/minimax-m3.1-flash',
-      reviewer: 'moonshotai/kimi-k3.1-pro',
+      architect: 'nvidia/nemotron-3-ultra-550b-a55b',
+      coder: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      reviewer: 'nvidia/nemotron-3-ultra-550b-a55b',
     },
     autoRun: true,
   };
@@ -636,7 +637,7 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
   });
 
   assert.equal(planRes.plan.summary, 'Build Coffee Site');
-  assert.equal(requests[0].model, 'moonshotai/kimi-k3.1-pro');
+  assert.equal(requests[0].model, 'nvidia/nemotron-3-ultra-550b-a55b');
   assert.equal(requests[0].system.includes('start directly with the fenced artifact-app JSON'), false);
 
   const execRes = await runCodingExecutionPhase({
@@ -661,11 +662,37 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
 
   assert.equal(execRes.plan.phase, 'completed');
   assert.ok(execRes.session.files['index.html']);
-  assert.equal(requests[1].model, 'minimaxai/minimax-m3.1-flash');
+  assert.equal(requests[1].model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
   assert.equal(requests[1].system.includes('start directly with the fenced artifact-app JSON'), false);
   assert.equal(fallbacks.length, 1);
-  assert.equal(fallbacks[0].from, 'minimax/minimax-m3.1-flash');
-  assert.notEqual(fallbacks[0].to, 'minimax/minimax-m3.1-flash');
+  assert.equal(fallbacks[0].from, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+  assert.notEqual(fallbacks[0].to, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+
+  const failed = await runCodingExecutionPhase({
+    plan: planRes.plan,
+    session: execRes.session,
+    orchestration,
+    activeModelId: 'cloud-auto',
+    effort: 'medium',
+    agent: TEST_AGENT,
+    keys,
+    dynamicModels: models,
+    manualModelOverrides: [],
+    allowLocalTools: false,
+    servers: [],
+    confirmBeforeWrite: true,
+    alwaysAllowedTools: [],
+    signal: new AbortController().signal,
+    fetchFn: async (url, init) => {
+      if (init?.method !== 'POST') return mockFetch(url, init);
+      return new Response('Rejected request', { status: 422 });
+    },
+    callbacks,
+  });
+  assert.equal(failed.plan.phase, 'failed');
+  assert.equal(failed.plan.tasks[0].status, 'failed');
+  assert.match(failed.finalText, /Build index.html/);
+  assert.ok(failed.session.files['index.html']);
 
   const abort = new AbortController();
   let emittedPlans = 0;

@@ -59,6 +59,7 @@ export interface StreamCompletionRequest {
   apiKey: string;
   credentials?: ProviderKeys;
   onQuota?: (headers: Headers) => void;
+  onActivity?: () => void;
   systemPrompt: string;
   effort: EffortLevel;
   chatMode?: ChatMode;

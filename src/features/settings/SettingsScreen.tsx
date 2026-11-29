@@ -23,7 +23,6 @@ import { getShortModelName, PROVIDER_INFO } from '../../config/models';
 import {
   getAvailableModels,
   getUnavailableCatalogModelsWithDetails,
-  isModelManuallyOverridden,
   testModelConnection,
 } from '../../services/llm/provider';
 import { useHubStore } from '../../store/useHubStore';
@@ -31,7 +30,6 @@ import type {
   A2uiMode,
   CloudProvider,
   PixelAccentTheme,
-  ProviderId,
   ProviderKeys,
   ProviderKeyStatus,
   ToolPermissionPolicy,
@@ -68,12 +66,10 @@ export function SettingsScreen() {
     validatingKeys,
     modelFailures,
     dynamicModels,
-    pendingFreeModels,
     settings,
     passphraseVaultEnabled,
     setProviderKeys,
     validateProviderKeysNow,
-    toggleManualModelOverride,
     recordModelFailure,
     syncModels,
     addCustomModel,
@@ -90,8 +86,7 @@ export function SettingsScreen() {
     syncWorkspaceNow,
   } = useHubStore();
 
-  const manualOverrides = settings.manualModelOverrides ?? [];
-  const allModels = getAvailableModels(providerKeys, dynamicModels, manualOverrides);
+  const allModels = getAvailableModels(providerKeys, dynamicModels, [], providerValidation);
   const unavailableEntries = getUnavailableCatalogModelsWithDetails(
     allModels,
     providerKeys,
@@ -123,7 +118,6 @@ export function SettingsScreen() {
     isTransientOrMissing?: boolean;
   } | null>(null);
 
-  const [customProvider, setCustomProvider] = useState<ProviderId>('openrouter');
   const [customSlug, setCustomSlug] = useState('');
   const [newVaultPassphrase, setNewVaultPassphrase] = useState('');
   const [vaultStatusMsg, setVaultStatusMsg] = useState('');
@@ -186,8 +180,8 @@ export function SettingsScreen() {
     e.preventDefault();
     const slug = customSlug.trim();
     if (!slug) return;
-    addCustomModel(customProvider, slug);
-    setTestModelId(customProvider === 'local' && !slug.startsWith('local:') ? `local:${slug}` : slug);
+    addCustomModel('local', slug);
+    setTestModelId(!slug.startsWith('local:') ? `local:${slug}` : slug);
     setCustomSlug('');
     triggerHaptic(settings.hapticsEnabled, 'success');
   };
@@ -205,7 +199,6 @@ export function SettingsScreen() {
         modelId: targetId,
         keys: providerKeys,
         dynamicModels,
-        manualModelOverrides: manualOverrides,
         allowLocalTools: Boolean(settings.localModelToolsEnabled),
       });
       setTestResult({
@@ -837,15 +830,6 @@ export function SettingsScreen() {
             </div>
           )}
 
-          {pendingFreeModels.length > 0 && (
-            <details className="rounded-2xl border border-slate-200 p-3 text-xs dark:border-slate-700">
-              <summary>{pendingFreeModels.length} discovered free routes awaiting live verification</summary>
-              <ul className="mt-2 max-h-48 space-y-1 overflow-auto break-all">
-                {pendingFreeModels.map((entry) => <li key={entry}>{entry}</li>)}
-              </ul>
-            </details>
-          )}
-
           <div className="flex flex-col sm:flex-row gap-2">
             <select
               aria-label="Select model to test"
@@ -1018,42 +1002,20 @@ export function SettingsScreen() {
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              For a local model, select Local and enter an installed model name. Connects to <code className="font-mono">http://127.0.0.1:11434/v1</code> with no key or remote fallback. The local server must permit this app&apos;s origin.
+              For a local model, enter an installed model name. Connects to <code className="font-mono">http://127.0.0.1:11434/v1</code> with no key or remote fallback. The local server must permit this app&apos;s origin.
             </p>
           </div>
 
-          {/* Model Status & Manual Overrides */}
-          {(manualOverrides.length > 0 || unavailableEntries.length > 0) && (
+          {/* Shortlist availability */}
+          {unavailableEntries.length > 0 && (
             <details
               data-testid="settings-model-catalog-status"
               className="pt-2 border-t border-slate-200/60 dark:border-slate-800 text-xs"
             >
               <summary className="cursor-pointer font-semibold text-slate-800 dark:text-slate-200 py-1">
-                Model Catalog Status &amp; Manual Overrides ({manualOverrides.length} active, {unavailableEntries.length} needing attention)
+                Unavailable shortlist models ({unavailableEntries.length})
               </summary>
               <div className="mt-2.5 space-y-2.5">
-                {manualOverrides.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                      Manually Enabled Models
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {manualOverrides.map((overrideId) => (
-                        <button
-                          key={overrideId}
-                          type="button"
-                          onClick={() => toggleManualModelOverride(overrideId)}
-                          className="min-h-[38px] px-3 rounded-full border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs font-medium text-amber-900 dark:text-amber-200 inline-flex items-center gap-1.5"
-                        >
-                          <span className="font-mono">{overrideId}</span>
-                          <span className="underline">Disable</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {unavailableEntries.length > 0 && (
                   <ul className="space-y-2 max-h-72 overflow-auto pr-1">
                     {unavailableEntries.map((entry) => (
                       <li
@@ -1077,33 +1039,14 @@ export function SettingsScreen() {
                             >
                               {entry.badge}
                             </span>
-                            {isModelManuallyOverridden(entry.model.id, manualOverrides) && (
-                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
-                                Overridden
-                              </span>
-                            )}
                           </div>
                           <p className="text-[11px] text-slate-600 dark:text-slate-400 [overflow-wrap:anywhere]">
                             {entry.detail}
                           </p>
                         </div>
-                        {entry.canOverride && (
-                          <button
-                            type="button"
-                            onClick={() => toggleManualModelOverride(entry.model.id)}
-                            style={{
-                              backgroundColor: 'var(--m3-primary-container)',
-                              color: 'var(--m3-on-primary-container)',
-                            }}
-                            className="min-h-[40px] px-3 rounded-xl text-xs font-semibold shrink-0"
-                          >
-                            {isModelManuallyOverridden(entry.model.id, manualOverrides) ? 'Disable' : 'Enable'}
-                          </button>
-                        )}
                       </li>
                     ))}
                   </ul>
-                )}
               </div>
             </details>
           )}
@@ -1111,26 +1054,9 @@ export function SettingsScreen() {
           {/* Add Custom Model Slug */}
           <form onSubmit={handleAddCustomModel} className="pt-2 border-t border-slate-200/60 dark:border-slate-800 space-y-2">
             <div className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Add custom model slug
+              Add local model
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
-              <select
-                aria-label="Custom model provider"
-                value={customProvider}
-                onChange={(e) => setCustomProvider(e.target.value as ProviderId)}
-                style={{
-                  backgroundColor: 'var(--m3-surface)',
-                  borderColor: 'var(--m3-outline)',
-                }}
-                className="sm:w-36 min-h-[42px] px-3 rounded-2xl border text-xs text-slate-900 dark:text-white"
-              >
-                <option value="gemini">Gemini</option>
-                <option value="groq">Groq</option>
-                <option value="openrouter">OpenRouter</option>
-                <option value="nvidia">NVIDIA</option>
-                <option value="kilo">Kilo</option>
-                <option value="local">Local (loopback)</option>
-              </select>
               <input
                 type="text"
                 value={customSlug}

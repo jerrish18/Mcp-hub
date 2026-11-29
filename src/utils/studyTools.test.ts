@@ -136,24 +136,20 @@ test('getShortModelName and mergeModelCatalog preserve clean friendly labels ins
 
   const merged = mergeModelCatalog([
     {
-      id: 'openai/gpt-oss-120b',
-      provider: 'groq',
-      label: 'openai/gpt-oss-120b (Groq Live)',
-      description: 'Groq model',
+      id: 'qwen/qwen3.8-27b',
+      provider: 'modelscope',
+      label: 'Qwen/Qwen3.8-27B',
+      description: 'ModelScope model',
       contextWindow: 131_072,
       supportsReasoningEffort: true,
       isFreeTier: true,
     },
   ]);
 
-  const gptOss = merged.find((m) => m.id === 'openai/gpt-oss-120b');
-  assert.ok(gptOss);
-  assert.equal(gptOss.label, 'GPT-OSS 120B (Groq)');
-  assert.equal(getShortModelName(gptOss), 'GPT-OSS 120B');
-
-  const gemini = FREE_MODELS.find((m) => m.id === 'gemini-4-hydrogen');
-  assert.ok(gemini);
-  assert.equal(getShortModelName(gemini), 'Gemini 4 Flash');
+  const qwen = merged.find((m) => m.id === 'qwen/qwen3.8-27b');
+  assert.ok(qwen);
+  assert.equal(getShortModelName(qwen), 'Qwen 3.8 27B');
+  assert.equal(getShortModelName(FREE_MODELS[0]), 'Sandbox Demo');
 });
 
 test('parseMarkdownBlocks parses mermaid fences, display math_block, and study callouts including collapsible hints', () => {

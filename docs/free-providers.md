@@ -1,12 +1,22 @@
 # Free cloud providers
 
-MCP Hub lists each verified model once. A canonical model can have multiple routes with distinct upstream model IDs. The Settings catalog refreshes at launch, when the app returns to the foreground, and periodically while active. It shows discovered free candidates awaiting verification separately from the selector. The app rechecks eligibility before inference and stops serving a route if the catalog becomes unavailable, expires, or reports a price.
+MCP Hub offers five cloud models. Each appears once and may have multiple provider routes. Refreshing checks eligibility for those routes. The chat picker enables a model when at least one route is available for the configured account.
+
+| Model | Eligible providers | Use |
+| --- | --- | --- |
+| DeepSeek V4.1 Flash | ModelScope | Coding, tool calls, and image inputs |
+| Qwen 3.8 27B | ModelScope | General chat, coding, and image inputs |
+| Nemotron 3 Ultra | Kilo, NVIDIA Build, OpenRouter | Planning and text-based tool calls |
+| Nemotron 3.5 Super VL | NVIDIA Build, OpenRouter | Image inputs and tool calls |
+| Reflection Beam | Kilo | Keyless coding and text-based tool calls |
+
+The anonymous Kilo routes passed live coding, streaming, reasoning, and a tool round trip on November 29, 2026. Authenticated routes use the recorded verification results below. Add your own free-tier key in Settings and run **Test connection** before relying on a provider for long coding sessions.
 
 | Provider | Access and eligibility |
 | --- | --- |
-| [Kilo Gateway](https://kilo.ai/docs/gateway/models-and-providers) | Anonymous requests use explicit catalog IDs that advertise free access and zero cost. Some models retain prompts for training and the selector labels those routes. |
+| [Kilo Gateway](https://kilo.ai/docs/gateway/models-and-providers) | Anonymous requests use explicit catalog IDs that advertise free access and zero cost. Some models retain prompts for training, which the picker displays. |
 | [OpenRouter](https://openrouter.ai/docs/guides/routing/model-variants/free) | Add a free-account key. An explicit `:free` ID must report zero input, output, and other inference charges. Requests enforce a zero maximum price at the router. The gateway's automatic model routers are excluded. |
-| [NVIDIA Build](https://build.nvidia.com/models) | Add an NVIDIA Build developer API key. Candidates come from documented free hosted endpoints on `integrate.api.nvidia.com`. Partner and self-hosted endpoints are excluded. Verified routes share the selector entry with their equivalent Kilo or OpenRouter routes. |
+| [NVIDIA Build](https://build.nvidia.com/models) | Add an NVIDIA Build developer API key. Candidates come from documented free hosted endpoints on `integrate.api.nvidia.com`. Partner and self-hosted endpoints are excluded. Eligible routes share the picker entry with their equivalent Kilo or OpenRouter routes. |
 | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) | Settings and catalog transport support an account ID and scoped token. Workers Paid can charge after the daily allowance. Account and model-specific free eligibility require verifiable billing status before inference can be enabled. Cloudflare also restricts some Kimi and GLM models to paid access. |
 | [Gemini](https://ai.google.dev/gemini-api/docs/pricing) and [Groq](https://groq.com/pricing) | The existing credentials, catalog clients, and inference adapters are retained. They remain ineligible for cloud routing until the app can verify that the supplied credential cannot incur charges. |
 | [OpenCode](https://opencode.ai/docs/console/api/inference/) | The public inference API rejects free-tier chat requests from third-party clients. |
@@ -25,16 +35,21 @@ MCP Hub lists each verified model once. A canonical model can have multiple rout
 For ModelScope testing, add `MODELSCOPE_API_TOKEN` as an environment secret and use the [international access-token page](https://modelscope.ai/my/myaccesstoken). Link the ModelScope profile to an Alibaba Cloud account, verify the email on the ModelScope profile, and use its own free inference access. Model quotas and availability vary.
 
 
-## Older models and catalog refresh
+## Availability and limits
 
-The model picker keeps older entries visible under **Unavailable models** when no verified no-charge route is available. This includes older Gemini, Groq, and OpenRouter entries. Cloud routing checks the provider again before inference. A transient catalog failure keeps only the unchanged account's still-current verified routes and triggers an early refresh. A successful catalog response removes withdrawn or priced routes immediately.
+A catalog refresh keeps an unchanged account's still-current routes during a temporary provider failure. A successful refresh removes withdrawn or priced routes. Saved selections outside the shortlist use **Automatic free model**. Settings supports adding a local model if you have a local server.
 
-Code mode uses the same catalog for Architect, Coder, and Reviewer. A valid API key makes a provider's chat models discoverable. Selecting a model requires a verified free route or an explicit manual override from the Chat model picker. An override may incur charges and is excluded from automatic selection and fallback. Coder and Reviewer require tool calling.
+- Kilo publishes a shared limit of 200 free requests per hour per IP. Workspace deployments using the web relay can share the relay's IP. [Kilo usage and billing](https://kilo.ai/docs/gateway/usage-and-billing)
+- OpenRouter allows 20 requests per minute and 50 requests per day on its no-purchase free tier. Failed requests count toward the daily quota. Its two shortlist models share that allowance. [OpenRouter free models](https://openrouter.ai/collections/free-models/)
+- ModelScope documents a shared account quota and lower dynamic limits per model. Check the account's **Usage & Quota** panel. [ModelScope usage limits](https://modelscope.ai/docs/model-service/API-Inference/limits)
+- Groq's free table lists 8,000 tokens per minute for GPT-OSS 120B and Qwen 3.8 27B. Gemini quotas depend on the project and model. These advertised quotas alone cannot establish that the key in MCP Hub is free-only. [Groq limits](https://console.groq.com/docs/rate-limits) · [Gemini limits](https://aistudio.google.com/docs/rate-limits)
+- Cloudflare Workers AI Free includes 10,000 neurons per day. Some models require paid access and a paid account can incur overages. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
+A single coding prompt can use multiple provider requests for planning, each tool round trip, implementation, and repair. Rate limits and output token caps apply to those requests.
 
 Qwen 3.8 27B and Qwen 3.5 35B-A3B passed live ModelScope streaming, coding, reasoning, tool calls, and image input. The older Qwen 3.7 Plus ModelScope candidate returned HTTP 403. The GPT-OSS 120B and 20B and Llama 3.1 8B NVIDIA free endpoints are deprecated.
 
-## Live verification
+## Recorded live verification
 
 | Route | Live result |
 | --- | --- |
@@ -58,7 +73,7 @@ npm run verify:free-route -- openrouter vendor/model:free
 
 For GLM 5.3 Flash, the Direct and Web Relay clients send NVIDIA’s documented reasoning settings. Standard effort uses a low budget, and high effort requests a high budget. The route stays disabled until live verification passes. [NVIDIA model card](https://build.nvidia.com/z-ai/glm-5-3-flash/modelcard)
 
-The command checks the live catalog before posting a request. For OpenRouter it also checks that the test credential reports free-tier access. It reports the phase and pass status without printing credentials, prompts, or provider errors. It checks incremental output, a small TypeScript exercise, a reasoning task, and advertised tool and image support. A reviewer records results and confirms the canonical model identity in `src/config/freeRouteEvidence.ts` before a route becomes selectable.
+The command checks the live catalog before posting a request. For OpenRouter it also checks that the test credential reports free-tier access. It reports the phase and pass status without printing credentials, prompts, or provider errors. It checks incremental output, a small TypeScript exercise, a reasoning task, and advertised tool and image support. Record results and confirm the canonical model identity in `src/config/freeRouteEvidence.ts` before adding a route to the shortlist.
 
 To verify cross-provider fallback, use a canonical model with at least two verified routes. The script simulates a rate limit on the initial route and requires a live stream from a different provider. This passed from Kilo to both OpenRouter and NVIDIA Build for Nemotron 3 Ultra.
 
@@ -68,4 +83,4 @@ node --import tsx scripts/verify-free-failover.ts nvidia/nemotron-3-ultra-550b-a
 
 ## Routing and Coding mode
 
-Pick a particular model to restrict fallback to routes serving that canonical model. Coding mode defaults to **Automatic free model**. It can try a different verified coding model before the first output when the initial choice fails. After any answer, reasoning, or tool output appears, an interruption preserves the partial result. Route choice accounts for required tools, image input, observed latency, rate limits, and remaining quota when providers publish it. MCP tool execution still uses the existing permission checks. The model picker and Settings show currently eligible routes and disclosed training terms.
+Pick a particular model to restrict fallback to routes serving that canonical model. Automatic mode can try another verified model when a route fails before delivering answer text or a complete tool call. Once either has appeared, an interruption preserves the partial result. Web and Android Code mode use the same planning and build engine. The app presents the plan for approval when auto-run is off. Route choice accounts for required tools, image input, observed latency, rate limits, and remaining quota when providers publish it. MCP tool execution still uses the existing permission checks. The model picker and Settings show currently eligible routes and disclosed training terms.

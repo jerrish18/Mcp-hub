@@ -20,16 +20,20 @@ import {
   classifyProviderFailure,
   getAvailableModels,
   getUnavailableCatalogModelsWithDetails,
-  isModelManuallyOverridden,
   preserveCatalogForSameCredentials,
   retainTransientCatalogRoutes,
   syncLiveProviderModels,
-  validateAllConfiguredProviderKeys,
 } from '@core/services/llm/provider';
 import { CATALOG_TTL } from '@core/services/llm/freeRegistry';
 import { safeErrorMessage } from '@core/utils/redact';
-import { getModelById, normalizeModelId, PROVIDER_INFO } from '@core/config/models';
+import { getModelById, getSelectableModelId, normalizeModelId, PROVIDER_INFO } from '@core/config/models';
 import { runAgentLoop } from '@core/services/llm/agentLoop';
+import {
+  createInitialCodingSession,
+  runCodingExecutionPhase,
+  runCodingPlanPhase,
+  type CodingOrchestratorCallbacks,
+} from '@core/services/llm/codingOrchestrator';
 import type { LlmConversationItem } from '@core/services/llm/types';
 import { connectAndInspectServer } from '@core/services/mcp/client';
 import { BUILT_IN_AGENTS, DEFAULT_SETTINGS } from '@core/store/defaults';
@@ -41,6 +45,8 @@ import type {
   ChatMessage,
   ChatMode,
   CloudProvider,
+  CodingSessionState,
+  CodeOrchestrationSettings,
   Conversation,
   EffortLevel,
   McpServerConfig,
@@ -49,7 +55,6 @@ import type {
   ProviderKeyStatus,
   ProviderValidationResult,
   PendingApproval,
-  ToolCallRecord,
 } from '@core/types';
 import {
   scheduleApprovalNeededNotification,
@@ -141,7 +146,7 @@ export default function MobileChatScreen() {
   latestMessagesRef.current = messages;
 
   const agent = agents.find((a) => a.id === selectedAgentId) ?? agents[0] ?? BUILT_IN_AGENTS[0];
-  const model = getModelById(selectedModelId ?? agent.defaultModelId, cloudModels);
+  const model = getModelById(getSelectableModelId(selectedModelId ?? agent.defaultModelId), cloudModels);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -150,25 +155,17 @@ export default function MobileChatScreen() {
       let retrySoon = true;
       try {
         const keys = await loadProviderKeys();
-        const [{ models, transientProviders }, { validation, discoveredModels }] = await Promise.all([
-          syncLiveProviderModels(keys, expoFetch as unknown as typeof fetch),
-          validateAllConfiguredProviderKeys(keys, expoFetch as unknown as typeof fetch),
-        ]);
+        const { models, transientProviders, validation } = await syncLiveProviderModels(keys, expoFetch as unknown as typeof fetch);
         if (!active) return;
         const previousKeys = catalogKeys.current;
         catalogKeys.current = keys;
         setProviderValidation(validation);
-        setCloudModels((previous) => {
-          const retained = retainTransientCatalogRoutes(
-            models,
-            preserveCatalogForSameCredentials(previous, previousKeys, keys),
-            transientProviders,
-            keys
-          );
-          const existingIds = new Set(retained.map((m) => normalizeModelId(m.id)));
-          const extra = discoveredModels.filter((m) => !existingIds.has(normalizeModelId(m.id)));
-          return extra.length ? [...retained, ...extra] : retained;
-        });
+        setCloudModels((previous) => retainTransientCatalogRoutes(
+          models,
+          preserveCatalogForSameCredentials(previous, previousKeys, keys),
+          transientProviders,
+          keys
+        ));
         retrySoon = transientProviders.length > 0;
       } catch {
         retrySoon = true;
@@ -192,7 +189,13 @@ export default function MobileChatScreen() {
   }, [params.sharedText]);
 
   const persistConvSnapshot = useCallback(
-    async (nextMessages: ChatMessage[], titleSeed?: string, mode = chatMode, modelId = model.id) => {
+    async (
+      nextMessages: ChatMessage[],
+      titleSeed?: string,
+      mode = chatMode,
+      modelId = model.id,
+      codingSession?: CodingSessionState,
+    ) => {
       const now = Date.now();
       const existing = conversations.find((c) => c.id === activeConvId);
       const convId = activeConvId ?? `conv_${now}`;
@@ -209,6 +212,7 @@ export default function MobileChatScreen() {
         knowledgeSource: 'auto',
         studyInstructions: agent.studyInstructions ?? '',
         messages: nextMessages,
+        codingSession: codingSession ?? existing?.codingSession,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };
@@ -276,9 +280,9 @@ export default function MobileChatScreen() {
           id: `conv_${now}`,
           title: 'New Chat',
           agentId: prefs.selectedAgentId,
-          modelId: getModelById(
+          modelId: getSelectableModelId(
             (prefs.agents.find((a) => a.id === prefs.selectedAgentId) ?? prefs.agents[0]).defaultModelId
-          ).id,
+          ),
           effort: 'medium',
           chatMode: 'professional',
           knowledgeSource: 'auto',
@@ -420,150 +424,139 @@ export default function MobileChatScreen() {
     resolver?.(decision);
   };
 
-  const handleSend = async () => {
-    const trimmed = input.trim();
+  const handleSend = async (approvedMessage?: ChatMessage) => {
+    const approvedPlan = approvedMessage?.codingPlan;
+    const trimmed = approvedPlan?.prompt ?? input.trim();
     if (!trimmed || running) return;
+    if (approvedMessage && (approvedPlan?.phase !== 'awaiting_approval' || chatMode !== 'coding')) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setInput('');
+    if (!approvedMessage) setInput('');
     followLatest.current = true;
 
+    const startedAt = Date.now();
+    const assistantId = approvedMessage?.id ?? `a_${startedAt}`;
     const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
-      role: 'user',
-      content: trimmed,
-      createdAt: Date.now(),
+      id: `u_${startedAt}`, role: 'user', content: trimmed, createdAt: startedAt,
     };
-    const assistantId = `a_${Date.now() + 1}`;
-    const assistantMsg: ChatMessage = {
-      id: assistantId,
-      role: 'assistant',
-      content: '',
-      toolCalls: [],
-      createdAt: Date.now(),
-      isStreaming: true,
+    const historyBeforeSend = approvedMessage ? messages : [...messages, userMsg];
+    let latestMessages: ChatMessage[] = approvedMessage
+      ? messages.map((message) => message.id === assistantId ? { ...message, error: undefined, isStreaming: true } : message)
+      : [...historyBeforeSend, { id: assistantId, role: 'assistant', content: '', createdAt: startedAt, isStreaming: true }];
+    const updateReply = (patch: Partial<ChatMessage>) => {
+      latestMessages = latestMessages.map((message) => message.id === assistantId ? { ...message, ...patch } : message);
+      setMessages(latestMessages);
     };
-
-    const historyBeforeSend = [...messages, userMsg];
-    const nextMessages = [...historyBeforeSend, assistantMsg];
-    setMessages(nextMessages);
+    setMessages(latestMessages);
     const ctrl = new AbortController();
     setAbortCtrl(ctrl);
     setRunning(true);
 
-    let latestMessages = nextMessages;
     let keys: ProviderKeys = {};
-    let chosenModelId = model.id;
+    const chosenModelId = model.id;
+    let codingSession = conversations.find((conversation) => conversation.id === activeConvId)?.codingSession;
     try {
       keys = await loadProviderKeys();
-      const manualOverrides = settings.manualModelOverrides ?? [];
-      const available = getAvailableModels(keys, cloudModels, manualOverrides);
-      const modelId = selectedModelId === 'cloud-auto' || (chatMode === 'coding' && !selectedModelId)
-        ? 'cloud-auto' : available.some((candidate) => candidate.id === model.id) ? model.id
-          : selectedModelId && chatMode === 'coding' ? selectedModelId
-            : available.some((candidate) => candidate.routes?.length) ? 'cloud-auto' : 'demo-sandbox';
-      chosenModelId = modelId;
-      const res = await runAgentLoop({
-        agent,
-        modelId,
-        chatMode,
-        dynamicModels: cloudModels,
-        manualModelOverrides: manualOverrides,
+      const callbacks: CodingOrchestratorCallbacks = {
+        onPlanUpdated: (plan) => updateReply({ codingPlan: plan }),
+        onSessionUpdated: (session) => { codingSession = session; },
+        onTextDelta: (content) => updateReply({ content }),
+        onReasoningDelta: (reasoning) => updateReply({ reasoning }),
+        onToolCallsUpdated: (toolCalls) => updateReply({ toolCalls }),
+        onTraceUpdated: (runTrace) => updateReply({ runTrace }),
+        onFallbackNotice: () => {},
+        requestApproval: (req) => {
+          void scheduleApprovalNeededNotification(req.serverName, req.toolName);
+          return new Promise<ApprovalDecision>((resolve) => {
+            approvalResolverRef.current = resolve;
+            setPendingApproval(req);
+          });
+        },
+        onAlwaysAllowTool: (qualifiedKey) => {
+          const updatedAllowed = [...new Set([...settings.alwaysAllowedTools, qualifiedKey])];
+          const nextSettings = { ...settings, alwaysAllowedTools: updatedAllowed };
+          setSettings(nextSettings);
+          void saveMobilePrefs({ settings: nextSettings });
+        },
+        getServerSecrets: loadServerSecrets,
+        saveServerSecrets,
+      };
+      const common = {
+        agent, effort, keys, dynamicModels: cloudModels,
         allowLocalTools: Boolean(settings.localModelToolsEnabled),
         fetchFn: expoFetch as unknown as typeof fetch,
-        effort,
-        keys,
-        servers: servers.filter((s) => s.enabled),
-        history: buildHistoryFromMessages(historyBeforeSend),
-        a2uiMode: settings.a2uiMode,
-        maxSteps: settings.maxAgentSteps,
+        servers: servers.filter((server) => server.enabled),
         confirmBeforeWrite: settings.confirmBeforeWrite,
         alwaysAllowedTools: settings.alwaysAllowedTools,
+        alwaysAllowedRules: settings.alwaysAllowedRules,
+        toolPolicies: settings.toolPolicies,
+        toolOutputBudgetChars: settings.toolOutputBudgetChars,
         signal: ctrl.signal,
-        callbacks: {
-          onTextDelta: (fullText) => {
-            latestMessages = latestMessages.map((m) =>
-              m.id === assistantId ? { ...m, content: fullText } : m
-            );
-            setMessages(latestMessages);
-          },
-          onReasoningDelta: (reasoning) => {
-            latestMessages = latestMessages.map((m) => m.id === assistantId ? { ...m, reasoning } : m);
-            setMessages(latestMessages);
-          },
-          onToolCallsUpdated: (calls: ToolCallRecord[]) => {
-            latestMessages = latestMessages.map((m) =>
-              m.id === assistantId ? { ...m, toolCalls: calls } : m
-            );
-            setMessages(latestMessages);
-          },
-          onFallbackNotice: () => {},
-          requestApproval: (req) => {
-            void scheduleApprovalNeededNotification(req.serverName, req.toolName);
-            return new Promise<ApprovalDecision>((resolve) => {
-              approvalResolverRef.current = resolve;
-              setPendingApproval(req);
-            });
-          },
-          onAlwaysAllowTool: (qualifiedKey) => {
-            const updatedAllowed = Array.from(
-              new Set([...settings.alwaysAllowedTools, qualifiedKey])
-            );
-            const nextSettings = { ...settings, alwaysAllowedTools: updatedAllowed };
-            setSettings(nextSettings);
-            void saveMobilePrefs({ settings: nextSettings });
-          },
-          getServerSecrets: loadServerSecrets,
-          saveServerSecrets,
-        },
-      });
+        callbacks,
+      };
 
-      const finalized = latestMessages.map((m) =>
-        m.id === assistantId ? { ...m, content: res.finalText, reasoning: res.finalReasoning, modelId: res.usedModelId, isStreaming: false } : m
-      );
-      setMessages(finalized);
-      await persistConvSnapshot(finalized, trimmed);
-      void scheduleRunCompleteNotification(res.finalText);
+      if (chatMode === 'coding') {
+        const orchestration: CodeOrchestrationSettings = {
+          roles: { architect: null, coder: null, reviewer: null },
+          autoRun: false,
+          ...settings.codeOrchestration,
+          mode: chosenModelId === 'cloud-auto' ? 'custom' : 'single',
+        };
+        const code = { ...common, activeModelId: chosenModelId, manualModelOverrides: [], orchestration, providerValidation };
+        codingSession ??= createInitialCodingSession();
+        const planned = approvedPlan ? undefined : await runCodingPlanPhase({
+          ...code, prompt: trimmed, session: codingSession,
+        });
+        const plan = approvedPlan ?? planned?.plan;
+        const session = planned?.session ?? codingSession;
+        if (plan && (approvedPlan || plan.autoRun) && !ctrl.signal.aborted) {
+          const result = await runCodingExecutionPhase({ ...code, plan, session });
+          codingSession = result.session;
+          updateReply({ content: result.finalText, codingPlan: result.plan, isStreaming: false });
+          if (!result.stoppedByUser) void scheduleRunCompleteNotification(result.finalText);
+        } else if (planned) {
+          codingSession = planned.session;
+          updateReply({ content: planned.summaryText, codingPlan: planned.plan, isStreaming: false });
+        }
+      } else {
+        const result = await runAgentLoop({
+          ...common,
+          modelId: chosenModelId,
+          chatMode,
+          history: buildHistoryFromMessages(historyBeforeSend),
+          a2uiMode: settings.a2uiMode,
+          maxSteps: settings.maxAgentSteps,
+        });
+        updateReply({
+          content: result.finalText || (result.stoppedByUser ? '_Generation stopped._' : ''),
+          reasoning: result.finalReasoning, modelId: result.usedModelId, isStreaming: false,
+        });
+        if (!result.stoppedByUser) void scheduleRunCompleteNotification(result.finalText);
+      }
     } catch (error) {
-      const classified = classifyProviderFailure(error);
-      setModelFailures((prev) => ({
-        ...prev,
-        [normalizeModelId(chosenModelId)]: {
-          status: classified.status,
-          badge: classified.badge,
-          detail: classified.detail,
-        },
-      }));
-      const message = safeErrorMessage(error, Object.values(keys).filter((key): key is string => Boolean(key)));
-      const finalized = latestMessages.map((m) =>
-        m.id === assistantId ? { ...m, error: message, isStreaming: false } : m
-      );
-      setMessages(finalized);
-      await persistConvSnapshot(finalized, trimmed);
+      if (ctrl.signal.aborted) {
+        const partial = latestMessages.find((message) => message.id === assistantId)?.content;
+        updateReply({ content: partial || '_Generation stopped._', isStreaming: false });
+      } else {
+        const { status, badge, detail } = classifyProviderFailure(error);
+        setModelFailures((prev) => ({ ...prev, [normalizeModelId(chosenModelId)]: { status, badge, detail } }));
+        updateReply({
+          error: safeErrorMessage(error, Object.values(keys).filter((key): key is string => Boolean(key))),
+          isStreaming: false,
+        });
+      }
     } finally {
-      setRunning(false);
-      setAbortCtrl(null);
+      approvalResolverRef.current = null;
+      setPendingApproval(null);
+      try {
+        await persistConvSnapshot(latestMessages, trimmed, chatMode, chosenModelId, codingSession);
+      } finally {
+        setRunning(false);
+        setAbortCtrl(null);
+      }
     }
   };
 
-  const toggleMobileManualOverride = (targetModelId: string) => {
-    const normalized = normalizeModelId(targetModelId);
-    const current = settings.manualModelOverrides ?? [];
-    const exists = current.some((id) => id === targetModelId || normalizeModelId(id) === normalized);
-    const nextOverrides = exists
-      ? current.filter((id) => id !== targetModelId && normalizeModelId(id) !== normalized)
-      : [...current, normalized];
-    const nextSettings: AppSettings = { ...settings, manualModelOverrides: nextOverrides };
-    setSettings(nextSettings);
-    setModelFailures((prev) => {
-      const copy = { ...prev };
-      delete copy[targetModelId];
-      delete copy[normalized];
-      return copy;
-    });
-    void saveMobilePrefs({ settings: nextSettings });
-  };
-
-  const pickerModels = getAvailableModels(catalogKeys.current, cloudModels, settings.manualModelOverrides ?? []);
+  const pickerModels = getAvailableModels(catalogKeys.current, cloudModels, [], providerValidation);
   const unavailableModels = getUnavailableCatalogModelsWithDetails(
     pickerModels,
     catalogKeys.current,
@@ -645,11 +638,10 @@ export default function MobileChatScreen() {
                 <Pressable accessibilityRole="button" accessibilityState={{ expanded: showUnavailableModels }}
                   onPress={() => setShowUnavailableModels((value) => !value)}
                   style={{ minHeight: 44, justifyContent: 'center' }}>
-                  <Text style={{ color: theme.text, fontWeight: '600' }}>Unavailable / Unverified models ({unavailableModels.length})</Text>
+                  <Text style={{ color: theme.text, fontWeight: '600' }}>Unavailable shortlist models ({unavailableModels.length})</Text>
                 </Pressable>
                 {showUnavailableModels && (
                   <View style={{ gap: 8 }}>
-                    <Text style={{ color: theme.muted }}>Models with valid API keys can be enabled manually below.</Text>
                     {unavailableModels.map((entry) => (
                       <View
                         key={entry.model.id}
@@ -669,23 +661,6 @@ export default function MobileChatScreen() {
                           </Text>
                         </View>
                         <Text style={{ color: theme.muted, fontSize: 12 }}>{entry.detail}</Text>
-                        {entry.canOverride && (
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={() => toggleMobileManualOverride(entry.model.id)}
-                            style={{
-                              minHeight: 44,
-                              paddingHorizontal: 12,
-                              borderRadius: 10,
-                              backgroundColor: theme.accentSurface,
-                              justifyContent: 'center',
-                              alignItems: 'center',
-                              alignSelf: 'flex-start',
-                            }}
-                          >
-                            <Text style={{ color: theme.onAccentSurface, fontWeight: '600', fontSize: 12 }}>Enable Model</Text>
-                          </Pressable>
-                        )}
                       </View>
                     ))}
                   </View>
@@ -694,7 +669,6 @@ export default function MobileChatScreen() {
             ) : null}
             keyExtractor={(entry) => entry.id}
             renderItem={({ item }) => {
-              const overridden = isModelManuallyOverridden(item.id, settings.manualModelOverrides);
               return (
                 <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, gap: 6 }}>
                   <Pressable accessibilityRole="button" accessibilityState={{ selected: item.id === model.id }}
@@ -705,7 +679,7 @@ export default function MobileChatScreen() {
                     }}
                     style={{ minHeight: 44, justifyContent: 'center' }}>
                     <Text style={{ color: theme.text, fontWeight: '600' }}>
-                      {item.label}{overridden ? ' (Manual Override)' : ''}
+                      {item.label}
                     </Text>
                     {item.routes?.length ? (
                       <Text style={{ color: theme.muted }}>{item.routes.map((route) => PROVIDER_INFO[route.provider].name).join(' · ')}</Text>
@@ -714,15 +688,6 @@ export default function MobileChatScreen() {
                       <Text style={{ color: theme.muted }}>A free route may retain prompts for training.</Text>
                     ) : null}
                   </Pressable>
-                  {overridden && (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => toggleMobileManualOverride(item.id)}
-                      style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}
-                    >
-                      <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '600' }}>Disable manual override</Text>
-                    </Pressable>
-                  )}
                 </View>
               );
             }}
@@ -778,6 +743,20 @@ export default function MobileChatScreen() {
                 </View>
               )}
               {item.content && <ChatReply content={item.content} theme={theme} />}
+              {item.codingPlan && (
+                <View style={{ gap: 6 }}>
+                  {item.codingPlan.tasks.map((task) => (
+                    <Text key={task.id} style={{ color: theme.muted }}>{task.title} · {task.status.replace(/_/g, ' ')}</Text>
+                  ))}
+                  {chatMode === 'coding' && item.codingPlan.phase === 'awaiting_approval' &&
+                    item.id === messages.at(-1)?.id && !running && (
+                    <Pressable accessibilityRole="button" onPress={() => void handleSend(item)}
+                      style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
+                      <Text style={{ color: theme.text, fontWeight: '700' }}>Approve &amp; Build</Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
               {item.error && <Text style={{ color: isDark ? '#fca5a5' : '#991b1b', lineHeight: 20 }}>{item.error}</Text>}
               {!item.content && !item.error && item.isStreaming && <Text style={{ color: theme.muted }}>Thinking…</Text>}
             </View>

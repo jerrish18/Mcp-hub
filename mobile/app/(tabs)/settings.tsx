@@ -83,12 +83,9 @@ export default function MobileSettingsScreen() {
 
   const handleSync = async () => {
     const keys = await loadProviderKeys();
-    const [res, keyRes] = await Promise.all([
-      syncLiveProviderModels(keys, expoFetch as unknown as typeof fetch),
-      validateAllConfiguredProviderKeys(keys, expoFetch as unknown as typeof fetch),
-    ]);
-    setProviderValidation(keyRes.validation);
-    setSyncNotice(`${res.models.length} verified models available. ${res.pending.length} free routes awaiting live verification.`);
+    const { models, validation } = await syncLiveProviderModels(keys, expoFetch as unknown as typeof fetch);
+    setProviderValidation(validation);
+    setSyncNotice(`${models.length} shortlist models available.`);
   };
 
   const toggleSetting = async (

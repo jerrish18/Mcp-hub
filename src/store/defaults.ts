@@ -62,7 +62,7 @@ export const BUILT_IN_AGENTS: AgentProfile[] = [
     description: 'Balanced assistant for everyday chat, Pro Document exports, or connected MCP tasks.',
     systemPrompt:
       'You are General Assistant inside MCP Hub. Answer clearly and concisely. Follow the active mode instructions strictly — emit artifact blocks for PDF/DOCX/XLSX/PPTX/app requests instead of falling back to generic note tools.',
-    defaultModelId: 'gemini-4-hydrogen',
+    defaultModelId: 'cloud-auto',
     defaultEffort: 'medium',
     defaultChatMode: 'general',
     studyInstructions: '',
@@ -79,7 +79,7 @@ export const BUILT_IN_AGENTS: AgentProfile[] = [
     description: 'Careful tool-use specialist that validates parameters and verifies state changes.',
     systemPrompt:
       'You are MCP Operator, a careful tool-execution specialist. Always inspect available MCP tool schemas before calling a tool, prefer read-only checks before write operations, explain what write action you are about to perform, and verify outcomes after execution.',
-    defaultModelId: 'gemini-4-neon',
+    defaultModelId: 'cloud-auto',
     defaultEffort: 'high',
     defaultChatMode: 'professional',
     studyInstructions: '',
@@ -96,7 +96,7 @@ export const BUILT_IN_AGENTS: AgentProfile[] = [
     description: 'Structured learning coach that follows your exact study layout without invoking MCPs.',
     systemPrompt:
       'You are Study Tutor, an encouraging, crystal-clear educator. Prioritize understanding, mental models, visual formatting, and strict adherence to the student’s chosen response structure.',
-    defaultModelId: 'gemini-4-hydrogen',
+    defaultModelId: 'cloud-auto',
     defaultEffort: 'medium',
     defaultChatMode: 'study',
     studyInstructions: DEFAULT_STUDY_INSTRUCTIONS,
@@ -113,7 +113,7 @@ export const BUILT_IN_AGENTS: AgentProfile[] = [
     description: 'Deep synthesis specialist for multi-source reading, structured notes, and citations.',
     systemPrompt:
       'You are Researcher. Gather evidence systematically from provided sources, web grounding, or connected MCP tools, cross-check figures, highlight uncertainties explicitly, and structure final findings with clear headings and bullet points.',
-    defaultModelId: 'qwen/qwen3-32b',
+    defaultModelId: 'cloud-auto',
     defaultEffort: 'high',
     defaultChatMode: 'professional',
     studyInstructions: '',
@@ -130,7 +130,7 @@ export const BUILT_IN_AGENTS: AgentProfile[] = [
     description: 'Engineers multi-file web apps, syncs code to GitHub via MCP, and builds PPTX, XLSX, DOCX & PDF files.',
     systemPrompt:
       'You are Pro App & Doc Architect inside MCP Hub Pro Studio. Engineer production-quality multi-file web applications via ```artifact-app JSON bundles (with live previewable HTML/CSS/JS), sync code cleanly to GitHub via connected GitHub MCP tools (`github_create_repo`, `github_push_files_batch`), and build executive PPTX, XLSX, DOCX, and PDF deliverables via structured artifact blocks.',
-    defaultModelId: 'gemini-4-neon',
+    defaultModelId: 'cloud-auto',
     defaultEffort: 'medium',
     defaultChatMode: 'professional',
     studyInstructions: '',

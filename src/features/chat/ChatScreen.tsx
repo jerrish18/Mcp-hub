@@ -55,7 +55,7 @@ import {
   X,
   Command,
 } from 'lucide-react';
-import { getModelById, getShortModelName } from '../../config/models';
+import { getModelById, getSelectableModelId, getShortModelName } from '../../config/models';
 import { resolveCodingRoleModel } from '../../services/llm/codingOrchestrator';
 import { buildAgentToolCatalog } from '../../services/llm/agentLoop';
 import { getMcpPrompt, readMcpResource } from '../../services/mcp/client';
@@ -256,7 +256,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     validatingKeys,
     modelFailures,
     dynamicModels,
-    toggleManualModelOverride,
     syncModels,
     settings,
     savedStudyNotes,
@@ -427,7 +426,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
       }),
     [dynamicModels, providerKeys, providerValidation, settings.manualModelOverrides]
   );
-  const activeModel = getModelById(activeConv?.modelId ?? activeAgent.defaultModelId, dynamicModels);
+  const activeModel = getModelById(getSelectableModelId(activeConv?.modelId ?? activeAgent.defaultModelId), dynamicModels);
   const activeModelShort = getShortModelName(activeModel);
   const activeEffort: EffortLevel = activeConv?.effort ?? activeAgent.defaultEffort;
   const activeChatMode: ChatMode = activeConv?.chatMode ?? 'professional';
@@ -3045,14 +3044,12 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
             ? resolveCodingRoleModel(roleSheet, codeOrchestration, orchestratorModels, activeModel.id).model.id
             : activeModel.id}
           providerKeys={providerKeys}
-          manualModelOverrides={settings.manualModelOverrides ?? []}
           providerValidation={providerValidation}
           modelFailures={modelFailures}
           codingRole={roleSheet ?? undefined}
           roleIsAutomatic={Boolean(roleSheet && !codeOrchestration.roles[roleSheet])}
           catalogRefreshing={validatingKeys}
           onUseAutomatic={roleSheet ? () => setCodeRoleAssignment(roleSheet, null) : undefined}
-          onToggleManualOverride={roleSheet ? undefined : toggleManualModelOverride}
           onSelectModel={roleSheet ? (modelId) => setCodeRoleAssignment(roleSheet, modelId) : setActiveModel}
           onRefresh={syncModels}
           onOpenSettings={onOpenSettings}

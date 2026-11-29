@@ -13,7 +13,6 @@ import {
   getAvailableModels,
   getUnavailableCatalogModelsWithDetails,
   streamWithRateLimitFallback,
-  syncLiveProviderModels,
   testModelConnection,
   validateAllConfiguredProviderKeys,
 } from './provider';
@@ -38,7 +37,7 @@ test('decoupled key validation marks valid Gemini, Groq, and NVIDIA keys indepen
     return Response.json({ data: [] });
   };
 
-  const { validation, discoveredModels } = await validateAllConfiguredProviderKeys(
+  const { validation } = await validateAllConfiguredProviderKeys(
     {
       gemini: 'AIzaTestKey123',
       groq: 'gsk_test_123',
@@ -54,7 +53,7 @@ test('decoupled key validation marks valid Gemini, Groq, and NVIDIA keys indepen
   assert.equal(validation.nvidia?.status, 'valid');
   assert.equal(validation.openrouter?.status, 'invalid_key');
   assert.equal(validation.openrouter?.badge, 'Invalid Key (401)');
-  assert.ok(discoveredModels.some((m) => m.id === 'gemini-2.5-flash'));
+  assert.equal(validation.gemini?.modelsFound, 1);
 });
 
 test('validateProviderKey distinguishes unconfigured, 429 rate-limited, 400 unsupported param, and TypeError CORS failures', async () => {
@@ -81,48 +80,22 @@ test('validateProviderKey distinguishes unconfigured, 429 rate-limited, 400 unsu
   assert.equal(badParam.badge, 'Unsupported Param (400)');
 });
 
-test('unavailable catalog details expose explicit badges and allow manual override for valid keys', async () => {
-  const keys = { gemini: 'AIzaValidKey', groq: 'gsk_ValidKey' };
-  const availableBefore = getAvailableModels(keys, []);
-  const detailsBefore = getUnavailableCatalogModelsWithDetails(
-    availableBefore,
-    keys,
-    [],
-    {
-      gemini: { provider: 'gemini', status: 'valid', checkedAt: Date.now(), modelsFound: 1, badge: 'Valid Key', detail: 'OK' },
-      groq: { provider: 'groq', status: 'valid', checkedAt: Date.now(), modelsFound: 1, badge: 'Valid Key', detail: 'OK' },
-    },
-    {}
-  );
-
-  const geminiEntry = detailsBefore.find((e) => e.model.provider === 'gemini');
-  assert.ok(geminiEntry);
-  assert.equal(geminiEntry.badge, 'Paid/Credit Route');
-  assert.equal(geminiEntry.canOverride, true);
-
-  const availableAfter = getAvailableModels(keys, [], [geminiEntry.model.id]);
-  assert.ok(availableAfter.some((m) => m.id === geminiEntry.model.id));
-
-  let seenMethod = '';
-  let seenKey = '';
-  const result = await streamWithRateLimitFallback({
-    primaryModelId: geminiEntry.model.id,
-    keys,
-    manualModelOverrides: [geminiEntry.model.id],
-    systemPrompt: 'Hello',
-    effort: 'low',
-    messages: [{ role: 'user', text: 'Ping' }],
-    tools: [],
-    fetchFn: async (_url, init) => {
-      seenMethod = init?.method ?? 'POST';
-      seenKey = new Headers(init?.headers).get('x-goog-api-key') ?? '';
-      return new Response('data: {"candidates":[{"content":{"parts":[{"text":"OK"}]},"finishReason":"STOP"}]}\n\n');
-    },
-    onEvent: () => {},
-  });
-  assert.equal(seenMethod, 'POST');
-  assert.equal(seenKey, 'AIzaValidKey');
-  assert.equal(result.usedModel.id, geminiEntry.model.id);
+test('a valid legacy provider key and saved override cannot add or call an unlisted model', async () => {
+  const keys = { gemini: 'AIzaValidKey' };
+  const oldModel = { ...getModelById('gemini-2.5-flash'), provider: 'gemini' as const };
+  const available = getAvailableModels(keys, [oldModel], [oldModel.id]);
+  assert.ok(!available.some((model) => model.id === oldModel.id));
+  assert.ok(!getUnavailableCatalogModelsWithDetails(available, keys, [oldModel])
+    .some((entry) => entry.model.id === oldModel.id));
+  const fetchFn: typeof fetch = async () => assert.fail('An unlisted model must make no provider calls');
+  await assert.rejects(streamWithRateLimitFallback({
+    primaryModelId: oldModel.id, keys, dynamicModels: [oldModel], manualModelOverrides: [oldModel.id],
+    systemPrompt: '', effort: 'low', messages: [], tools: [], onEvent: () => {}, fetchFn,
+  }), /No verified free model/);
+  await assert.rejects(dispatchStreamCompletion({
+    model: oldModel, apiKey: keys.gemini, effort: 'low', manualOverride: true,
+    systemPrompt: '', messages: [], tools: [], onEvent: () => {}, fetchFn,
+  }), ModelUnavailableError);
 });
 
 test('isProbe strips reasoning_effort and chat_template_kwargs on OpenAI/NVIDIA and thinkingConfig on Gemini, plus HTTP 400 retry', async () => {
@@ -359,30 +332,19 @@ test('freeAiRouter rejects unknown providers and unauthenticated/cross-site infe
 });
 
 test('NVIDIA Minimax M3.1 Flash and Kimi K3.1 Pro send provider-specific reasoning options without forced max_tokens', async () => {
-  const keys = { nvidia: 'nvapi-unit-test' };
-  const nimRows = [{ id: 'minimaxai/minimax-m3.1-flash' }, { id: 'moonshotai/kimi-k3.1-pro' }];
   const sentBodies: Record<string, Record<string, unknown>> = {};
   const sentHeaders: Record<string, Headers> = {};
 
-  const fetchFn: typeof fetch = async (url, init) => {
-    const u = String(url);
-    if (!init?.method || init.method === 'GET') {
-      if (u.includes('integrate.api.nvidia.com')) {
-        return Response.json({ data: nimRows });
-      }
-      return Response.json({ data: [] });
-    }
-    const parsed = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+  const fetchFn: typeof fetch = async (_url, init) => {
+    const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
     sentBodies[String(parsed.model)] = parsed;
-    sentHeaders[String(parsed.model)] = new Headers(init.headers);
+    sentHeaders[String(parsed.model)] = new Headers(init?.headers);
     return new Response('data: {"choices":[{"delta":{"content":"Ready"}}]}\n\ndata: [DONE]\n\n');
   };
 
-  const { models } = await syncLiveProviderModels(keys, fetchFn);
-  await streamWithRateLimitFallback({
-    primaryModelId: 'minimax/minimax-m3.1-flash',
-    keys,
-    dynamicModels: models,
+  await streamOpenAiCompatibleCompletion({
+    model: { ...getModelById('minimax/minimax-m3.1-flash'), provider: 'nvidia', supportsReasoningEffort: true },
+    apiKey: 'nvapi-unit-test',
     systemPrompt: 'Sys',
     effort: 'high',
     messages: [{ role: 'user', text: 'Hi' }],
@@ -398,10 +360,9 @@ test('NVIDIA Minimax M3.1 Flash and Kimi K3.1 Pro send provider-specific reasoni
   assert.equal(minimaxBody.max_tokens, undefined);
   assert.equal(sentHeaders['minimaxai/minimax-m3.1-flash'].get('accept'), 'text/event-stream');
 
-  await streamWithRateLimitFallback({
-    primaryModelId: 'moonshotai/kimi-k3.1-pro',
-    keys,
-    dynamicModels: models,
+  await streamOpenAiCompatibleCompletion({
+    model: { ...getModelById('moonshotai/kimi-k3.1-pro'), provider: 'nvidia', supportsReasoningEffort: true },
+    apiKey: 'nvapi-unit-test',
     systemPrompt: 'Sys',
     effort: 'high',
     messages: [{ role: 'user', text: 'Hi' }],
@@ -419,12 +380,12 @@ test('NVIDIA Minimax M3.1 Flash and Kimi K3.1 Pro send provider-specific reasoni
 
 test('dispatchStreamCompletion propagates 401/429 ProviderCatalogError instead of masking it as missing free route', async () => {
   const model = {
-    ...getModelById('moonshotai/kimi-k3.1-pro'),
+    ...getModelById('nvidia/nemotron-3-ultra-550b-a55b'),
     provider: 'nvidia' as const,
     routes: [
       {
         provider: 'nvidia' as const,
-        modelId: 'moonshotai/kimi-k3.1-pro',
+        modelId: 'nvidia/nemotron-3-ultra-550b-a55b',
         contextWindow: 1_000_000,
         tools: true,
         images: true,
@@ -585,7 +546,7 @@ test('openaiCompatible supports non-SSE JSON responses, reused-index tool_calls,
   assert.equal(classifyProviderFailure(422, 'Unsupported field').badge, 'Unsupported Param (422)');
 });
 
-test('freeAiRouter forwards NVIDIA Minimax options cleanly without injecting max_tokens 24576', async () => {
+test('freeAiRouter forwards shortlisted NVIDIA inference without injecting max_tokens 24576', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUpstreamPayload: Record<string, unknown> = {};
   let upstreamModelsCalls = 0;
@@ -594,7 +555,7 @@ test('freeAiRouter forwards NVIDIA Minimax options cleanly without injecting max
     const url = String(input);
     if (url.startsWith('https://integrate.api.nvidia.com/v1/models')) {
       upstreamModelsCalls += 1;
-      return Response.json({ data: [{ id: 'minimaxai/minimax-m3.1-flash' }] });
+      return Response.json({ data: [{ id: 'nvidia/nemotron-3-ultra-550b-a55b' }] });
     }
     if (url.startsWith('https://integrate.api.nvidia.com/v1/chat/completions')) {
       capturedUpstreamPayload = JSON.parse(String(init?.body ?? '{}'));
@@ -628,7 +589,7 @@ test('freeAiRouter forwards NVIDIA Minimax options cleanly without injecting max
           Authorization: 'Bearer nvapi-router-cache-test',
         },
         body: JSON.stringify({
-          model: 'minimaxai/minimax-m3.1-flash',
+          model: 'nvidia/nemotron-3-ultra-550b-a55b',
           messages: [{ role: 'user', content: 'Hello' }],
           chat_template_kwargs: { reasoning_effort: 'high' },
         }),
@@ -646,31 +607,13 @@ test('freeAiRouter forwards NVIDIA Minimax options cleanly without injecting max
   }
 });
 
-test('validateAllConfiguredProviderKeys skips non-chat models and openaiCompatible resolves canonical upstream IDs', async () => {
-  const fetchFn: typeof fetch = async (url, init) => {
-    const u = String(url);
-    if (!init?.method || init.method === 'GET') {
-      if (u.includes('generativelanguage.googleapis.com')) {
-        return Response.json({
-          models: [
-            { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
-            { name: 'models/text-embedding-004', displayName: 'Text Embedding', supportedGenerationMethods: ['embedContent'] },
-            { name: 'models/imagen-3.0-generate-002', displayName: 'Imagen 3' },
-          ],
-        });
-      }
-      return Response.json({ data: [] });
-    }
-    const body = JSON.parse(String(init.body ?? '{}')) as { model?: string; chat_template_kwargs?: unknown };
+test('openaiCompatible resolves canonical upstream IDs', async () => {
+  const fetchFn: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string; chat_template_kwargs?: unknown };
     assert.equal(body.model, 'minimaxai/minimax-m3.1-flash');
     assert.deepEqual(body.chat_template_kwargs, { reasoning_effort: 'high' });
     return new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n');
   };
-
-  const { discoveredModels } = await validateAllConfiguredProviderKeys({ gemini: 'AIzaTestKey' }, fetchFn);
-  assert.ok(discoveredModels.some((m) => m.id === 'gemini-2.5-flash'));
-  assert.equal(discoveredModels.some((m) => m.id === 'text-embedding-004'), false);
-  assert.equal(discoveredModels.some((m) => m.id === 'imagen-3.0-generate-002'), false);
 
   await streamOpenAiCompatibleCompletion({
     model: {

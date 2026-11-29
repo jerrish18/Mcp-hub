@@ -1,5 +1,5 @@
 import { FREE_ROUTE_EVIDENCE } from '../../config/freeRouteEvidence.ts';
-import { normalizeModelId, PROVIDER_INFO } from '../../config/models.ts';
+import { PROVIDER_INFO } from '../../config/models.ts';
 import type {
   CloudProvider,
   ModelConfig,
@@ -422,15 +422,6 @@ export async function currentVerifiedRoute(route: ModelRoute, keys: ProviderKeys
   if (!current) return;
   return { ...current, tools: current.tools && evidence.tools, images: current.images && evidence.images,
     reasoning: current.reasoning && evidence.reasoning };
-}
-
-export function canonicalIdFor(provider: CloudProvider, modelId: string): string | undefined {
-  const evidence = evidenceFor({ provider, modelId });
-  if (evidence) return evidence.canonicalId;
-  const mapped = normalizeModelId(modelId);
-  if (mapped !== modelId) return mapped;
-  // Public candidates with unknown identity stay as provider-specific proposals until reviewed.
-  return undefined;
 }
 
 export function eligibleRoutes(model: ModelConfig, keys: ProviderKeys, now = Date.now()): ModelRoute[] {

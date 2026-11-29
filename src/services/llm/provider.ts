@@ -1,5 +1,5 @@
-import { FREE_ROUTE_EVIDENCE } from '../../config/freeRouteEvidence';
-import { formatReadableModelSlug, FREE_MODELS, getModelById, PROVIDER_INFO, normalizeModelId } from '../../config/models';
+import { CURATED_CLOUD_MODELS, FREE_ROUTE_EVIDENCE } from '../../config/freeRouteEvidence';
+import { FREE_MODELS, getModelById, PROVIDER_INFO, normalizeModelId } from '../../config/models';
 import type {
   CloudProvider,
   EffortLevel,
@@ -20,7 +20,6 @@ import {
   type StreamCompletionRequest,
 } from './types';
 import {
-  canonicalIdFor,
   catalogRoute,
   classifyProviderFailure,
   cloudCredential,
@@ -58,12 +57,6 @@ export function getApiKeyForProvider(provider: ProviderId, keys: ProviderKeys): 
   return cloudCredential(provider, keys);
 }
 
-export function isModelManuallyOverridden(modelId: string, manualOverrides: string[] = []): boolean {
-  if (!manualOverrides.length) return false;
-  const normalized = normalizeModelId(modelId);
-  return manualOverrides.some((id) => id === modelId || normalizeModelId(id) === normalized);
-}
-
 export function isCloudProvider(provider: ProviderId): provider is CloudProvider {
   return provider !== 'local' && provider !== 'demo';
 }
@@ -74,16 +67,6 @@ export function hasConfiguredCloudKey(provider: ProviderId, keys: ProviderKeys):
     return Boolean(cloudCredential('cloudflare', keys) && keys.cloudflareAccountId && /^[0-9a-f]{32}$/i.test(keys.cloudflareAccountId));
   }
   return Boolean(cloudCredential(provider, keys));
-}
-
-export function resolveUpstreamModelId(provider: ProviderId, canonicalOrId: string): string {
-  const normalized = normalizeModelId(canonicalOrId);
-  const evidence = FREE_ROUTE_EVIDENCE.find(
-    (entry) =>
-      entry.provider === provider &&
-      (entry.canonicalId === canonicalOrId || normalizeModelId(entry.canonicalId) === normalized)
-  );
-  return evidence?.modelId ?? canonicalOrId;
 }
 
 const NON_CHAT_MODEL_RE =
@@ -111,81 +94,36 @@ export function isChatCapableModel(model: ModelConfig): boolean {
   return isChatCapableModelId(model.provider, model.id);
 }
 
-function buildAuthenticatedFallbackRoute(model: ModelConfig, now = Date.now()) {
-  const upstreamId = model.routes?.find((route) => route.provider === model.provider)?.modelId ?? model.upstreamModelId ?? resolveUpstreamModelId(model.provider, model.id);
-  const evidence = isCloudProvider(model.provider)
-    ? evidenceFor({ provider: model.provider, modelId: upstreamId })
-    : undefined;
-  return {
-    provider: model.provider as CloudProvider,
-    modelId: upstreamId,
-    contextWindow: model.contextWindow || 128_000,
-    tools: evidence?.tools ?? true,
-    images: evidence?.images ?? model.provider === 'gemini',
-    reasoning: Boolean(model.supportsReasoningEffort || model.supportsThinkingLevel || evidence?.reasoning),
-    checkedAt: now,
-    expiresAt: now + 3600_000,
-  };
-}
-
 export function mergeModelCatalog(dynamicModels: ModelConfig[] = []): ModelConfig[] {
-  const curatedById = new Map<string, ModelConfig>();
-  const byId = new Map<string, ModelConfig>();
-  for (const m of FREE_MODELS) {
-    curatedById.set(m.id, m);
-    byId.set(m.id, m);
+  const models = new Map(FREE_MODELS.map((model) => [model.id, model]));
+  for (const model of dynamicModels) {
+    const id = normalizeModelId(model.id);
+    const label = CURATED_CLOUD_MODELS.get(id);
+    if (label) models.set(id, { ...model, id, label });
+    else if (model.provider === 'local' && id.startsWith('local:')) models.set(id, model);
   }
-  for (const dm of dynamicModels) {
-    const curated = curatedById.get(dm.id);
-    if (curated) {
-      byId.set(dm.id, {
-        ...dm,
-        label: curated.label,
-        description: dm.routes?.length ? dm.description : curated.description,
-        supportsThinkingLevel: curated.supportsThinkingLevel ?? dm.supportsThinkingLevel,
-        supportsReasoningEffort: curated.supportsReasoningEffort ?? dm.supportsReasoningEffort,
-      });
-    } else {
-      const looksLikeSlug = dm.label.includes('/') || dm.label.startsWith(dm.id);
-      byId.set(dm.id, {
-        ...dm,
-        label: looksLikeSlug ? `${formatReadableModelSlug(dm.id)} (${PROVIDER_INFO[dm.provider].name})` : dm.label,
-      });
-    }
-  }
-  return Array.from(byId.values());
+  return [...models.values()];
 }
 
 export function getAvailableModels(
   keys: ProviderKeys,
   dynamicModels: ModelConfig[] = [],
-  manualModelOverrides: string[] = [],
+  _manualModelOverrides: string[] = [],
   providerValidation: Partial<Record<CloudProvider, ProviderValidationResult>> = {},
 ): ModelConfig[] {
-  const available = new Map<string, ModelConfig>();
-  for (const model of mergeModelCatalog(dynamicModels)) {
-    const id = normalizeModelId(model.id);
-    if (id === 'cloud-auto' || (isCloudProvider(model.provider) && !isChatCapableModel(model))) continue;
-    if (model.provider === 'demo' || model.provider === 'local') {
-      available.set(id, model);
-      continue;
-    }
-    const routes = eligibleRoutes({ ...model, id }, keys)
+  return mergeModelCatalog(dynamicModels).flatMap((model) => {
+    if (!isCloudProvider(model.provider)) return [model];
+    const routes = eligibleRoutes(model, keys)
       .filter((route) => providerValidation[route.provider]?.status !== 'invalid_key');
-    const prior = available.get(id);
-    const merged = [...(prior?.routes ?? []), ...routes];
-    const uniqueRoutes = [...new Map(merged.map((route) => [route.provider + ':' + route.modelId, route])).values()];
-    const primary = uniqueRoutes.find((route) => route.provider === model.provider) ?? uniqueRoutes[0];
-    if (primary) {
-      available.set(id, { ...model, id, provider: primary.provider, upstreamModelId: primary.modelId,
-        contextWindow: primary.contextWindow, routes: uniqueRoutes });
-    } else if (!prior && isCloudProvider(model.provider) && model.provider !== 'kilo'
-      && providerValidation[model.provider]?.status !== 'invalid_key' && hasConfiguredCloudKey(model.provider, keys)
-      && isModelManuallyOverridden(id, manualModelOverrides)) {
-      available.set(id, { ...model, id, routes: undefined });
-    }
-  }
-  return [...available.values()];
+    const primary = routes.find((route) => route.provider === model.provider) ?? routes[0];
+    return primary ? [{
+      ...model,
+      provider: primary.provider,
+      upstreamModelId: primary.modelId,
+      contextWindow: primary.contextWindow,
+      routes,
+    }] : [];
+  });
 }
 
 export function getOrchestratorModels(params: {
@@ -204,24 +142,13 @@ export function isAutomaticCodingModel(model: ModelConfig): boolean {
 
 export function getUnavailableCatalogModels(available: ModelConfig[], dynamicModels: ModelConfig[] = []): ModelConfig[] {
   const availableIds = new Set(available.map((model) => normalizeModelId(model.id)));
-  const known = new Map<string, ModelConfig>();
-  for (const model of FREE_MODELS) {
-    const id = normalizeModelId(model.id);
-    if (model.provider !== 'demo' && id !== 'cloud-auto') known.set(id, model);
-  }
-  for (const dm of dynamicModels) {
-    if (dm.provider !== 'demo' && dm.provider !== 'local' && dm.id !== 'cloud-auto') {
-      const id = normalizeModelId(dm.id);
-      if (isChatCapableModel(dm)) known.set(id, dm);
-    }
-  }
-  for (const evidence of FREE_ROUTE_EVIDENCE) {
-    if (!known.has(evidence.canonicalId)) {
-      const model = getModelById(evidence.canonicalId, dynamicModels);
-      known.set(evidence.canonicalId, { ...model, provider: evidence.provider });
-    }
-  }
-  return [...known].filter(([id]) => !availableIds.has(id)).map(([, model]) => model);
+  return [...CURATED_CLOUD_MODELS].flatMap(([id, label]) => {
+    if (availableIds.has(id)) return [];
+    const evidence = FREE_ROUTE_EVIDENCE.find((entry) => entry.canonicalId === id);
+    if (!evidence) return [];
+    const model = getModelById(id, dynamicModels);
+    return [{ ...model, label, provider: evidence.provider }];
+  });
 }
 
 export interface UnavailableCatalogEntry {
@@ -229,7 +156,6 @@ export interface UnavailableCatalogEntry {
   status: ProviderKeyStatus | 'unverified_route';
   badge: string;
   detail: string;
-  canOverride: boolean;
 }
 
 export function getUnavailableCatalogModelsWithDetails(
@@ -242,15 +168,13 @@ export function getUnavailableCatalogModelsWithDetails(
   const models = getUnavailableCatalogModels(available, dynamicModels);
   return models.map((model) => {
     const modelErr = modelFailures[model.id] ?? modelFailures[normalizeModelId(model.id)];
-    const canOverride = isCloudProvider(model.provider) && model.provider !== 'kilo'
-      && hasConfiguredCloudKey(model.provider, keys) && providerValidation[model.provider]?.status !== 'invalid_key';
     if (modelErr) {
       return {
         model,
         status: modelErr.status,
         badge: modelErr.badge,
         detail: modelErr.detail,
-        canOverride: canOverride && modelErr.status !== 'invalid_key',
+
       };
     }
     if (model.provider === 'local' || model.provider === 'demo') {
@@ -259,7 +183,7 @@ export function getUnavailableCatalogModelsWithDetails(
         status: 'unverified_route',
         badge: 'Local',
         detail: 'Local endpoint model.',
-        canOverride: false,
+
       };
     }
     const configured = hasConfiguredCloudKey(model.provider, keys);
@@ -270,7 +194,7 @@ export function getUnavailableCatalogModelsWithDetails(
         status: 'unconfigured',
         badge: 'No Key',
         detail: `Add your ${PROVIDER_INFO[model.provider].name} API key in Settings.`,
-        canOverride: false,
+
       };
     }
     if (val && val.status !== 'valid' && val.status !== 'unconfigured') {
@@ -279,24 +203,15 @@ export function getUnavailableCatalogModelsWithDetails(
         status: val.status,
         badge: val.badge,
         detail: val.detail,
-        canOverride,
-      };
-    }
-    if (val?.status === 'valid') {
-      return {
-        model,
-        status: 'paid_route',
-        badge: 'Paid/Credit Route',
-        detail: 'API key is valid, but this model is outside the verified zero-cost allowlist. Enable override to use it.',
-        canOverride,
+
       };
     }
     return {
       model,
-      status: 'paid_route',
-      badge: 'Paid/Credit Route',
-      detail: 'No verified zero-cost route matched yet. Verify keys or enable manual override.',
-      canOverride,
+      status: 'unverified_route',
+      badge: 'Route unavailable',
+      detail: 'No eligible free route is currently available. Refresh the model list to check again.',
+
     };
   });
 }
@@ -332,6 +247,7 @@ export function retainTransientCatalogRoutes(
 }
 
 const routeHealth = new Map<string, { latency?: number; cooldown?: number; remaining?: number }>();
+let kiloCooldownUntil = 0;
 const routeKey = (provider: string, modelId: string) => `${provider}/${modelId}`;
 
 export function getFallbackModelCandidates(
@@ -352,34 +268,21 @@ export function getFallbackModelCandidates(
     const norm = normalizeModelId(targetId);
     const fromCatalog = catalog.find((item) => normalizeModelId(item.id) === norm);
     if (fromCatalog) return fromCatalog;
-    const fromEvidence = FREE_ROUTE_EVIDENCE.find(
-      (entry) => normalizeModelId(entry.canonicalId) === norm && hasConfiguredCloudKey(entry.provider, keys)
-    );
-    if (fromEvidence) {
-      const base = getModelById(norm, dynamicModels);
-      return {
-        ...base,
-        id: norm,
-        provider: fromEvidence.provider,
-        upstreamModelId: fromEvidence.modelId,
-        supportsThinkingLevel: base.supportsThinkingLevel ?? fromEvidence.provider === 'gemini',
-        supportsReasoningEffort: base.supportsReasoningEffort ?? fromEvidence.reasoning,
-      };
-    }
-    return getModelById(norm, dynamicModels);
+    return getModelById(norm);
   };
 
   const picked = findModelInCatalog(normalized);
   if (picked.provider === 'local' || picked.provider === 'demo') return [picked];
 
-  const rank = (model: ModelConfig) => Math.max(0, ...(model.routes ?? []).map((route) => evidenceFor(route)?.codingScore ?? 0));
+  const preference = [...CURATED_CLOUD_MODELS.keys()];
   const resolveForModel = (model: ModelConfig, allowCooldownSkip = true): ModelConfig[] => {
-    if (model.provider === 'local' || model.provider === 'demo') return [model];
+    if (!CURATED_CLOUD_MODELS.has(model.id)) return [];
     const routes = eligibleRoutes(model, keys);
     if (routes.length > 0) {
       return routes
         .filter((route) => (!needs.tools || route.tools) && (!needs.images || route.images)
-          && (!allowCooldownSkip || (routeHealth.get(routeKey(route.provider, route.modelId))?.cooldown ?? 0) <= Date.now()))
+          && (!allowCooldownSkip || (routeHealth.get(routeKey(route.provider, route.modelId))?.cooldown ?? 0) <= Date.now())
+          && (!allowCooldownSkip || route.provider !== 'kilo' || kiloCooldownUntil <= Date.now()))
         .sort((a, b) => {
           const first = routeHealth.get(routeKey(a.provider, a.modelId));
           const second = routeHealth.get(routeKey(b.provider, b.modelId));
@@ -398,16 +301,11 @@ export function getFallbackModelCandidates(
             route.reasoning,
         }));
     }
-    if (normalizeModelId(model.id) === normalized && isCloudProvider(model.provider) && model.provider !== 'kilo'
-      && hasConfiguredCloudKey(model.provider, keys) && isModelManuallyOverridden(model.id, needs.manualModelOverrides)) {
-      const route = buildAuthenticatedFallbackRoute(model);
-      return [{ ...model, upstreamModelId: route.modelId, routes: [route] }];
-    }
     return [];
   };
 
   const models = normalized === 'cloud-auto'
-    ? catalog.filter((model) => model.routes?.length).sort((a, b) => rank(b) - rank(a) || a.id.localeCompare(b.id))
+    ? preference.flatMap((id) => catalog.filter((model) => model.id === id && model.routes?.length))
     : [picked];
   const candidates = models.flatMap((model) => resolveForModel(model, normalized === 'cloud-auto' || Boolean(needs.fallbackModelIds?.length)));
 
@@ -438,15 +336,8 @@ export async function dispatchStreamCompletion(req: StreamCompletionRequest): Pr
   if (req.model.provider === 'local' || req.model.provider === 'demo') return runTransport(req);
   const route = req.model.routes?.find((item) => item.provider === req.model.provider);
   const keys = req.credentials ?? { [req.model.provider]: req.apiKey };
-  if (req.manualOverride) {
-    if (req.model.provider !== 'kilo' && !cloudCredential(req.model.provider, keys)) {
-      throw new ProviderAuthError(`${PROVIDER_INFO[req.model.provider].name} API key is not configured.`);
-    }
-    await runTransport(req);
-    return;
-  }
   let current: Awaited<ReturnType<typeof currentVerifiedRoute>>;
-  if (route && evidenceFor(route)?.canonicalId === req.model.id) {
+  if (route && CURATED_CLOUD_MODELS.has(req.model.id) && evidenceFor(route)?.canonicalId === req.model.id) {
     try {
       current = await currentVerifiedRoute(route, keys, req.fetchFn ?? fetch, req.signal);
     } catch (err) {
@@ -476,6 +367,7 @@ export async function dispatchStreamCompletion(req: StreamCompletionRequest): Pr
   if (images && !current.images) throw new ModelUnavailableError('This free route does not support image input.', 503);
   await runTransport({
     ...req,
+    manualOverride: false,
     model: {
       ...req.model,
       routes: [current],
@@ -506,21 +398,27 @@ async function runTransport(req: StreamCompletionRequest): Promise<void> {
   if (req.signal?.aborted) forwardAbort();
   let timedOut = false;
   let outputStarted = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const resetIdleTimer = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, req.websiteBuild && outputStarted ? 75_000 : 120_000);
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = () => {
+    timedOut = true;
+    controller.abort();
   };
-  resetIdleTimer();
+  const firstOutputTimer = setTimeout(timeout, 120_000);
+  const resetIdleTimer = (delay: number) => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(timeout, delay);
+  };
+  resetIdleTimer(45_000);
   const request = {
     ...req,
     signal: controller.signal,
+    onActivity: () => resetIdleTimer(75_000),
     onEvent: (event: LlmStreamEvent) => {
-      if (event.type === 'text_delta') outputStarted = true;
-      if (!req.websiteBuild || !outputStarted || event.type !== 'reasoning_delta') resetIdleTimer();
+      if (event.type === 'text_delta' || event.type === 'tool_calls') {
+        outputStarted = true;
+        clearTimeout(firstOutputTimer);
+      }
+      if (event.type !== 'done') resetIdleTimer(75_000);
       req.onEvent(event);
     },
   };
@@ -536,7 +434,8 @@ async function runTransport(req: StreamCompletionRequest): Promise<void> {
     if (err instanceof RateLimitError) recordProvider429(model.provider);
     throw err;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(idleTimer);
+    clearTimeout(firstOutputTimer);
     req.signal?.removeEventListener('abort', forwardAbort);
   }
 }
@@ -572,7 +471,7 @@ export async function streamWithRateLimitFallback(params: {
   const candidates = chooseRoutes(
     params.primaryModelId, params.keys, params.dynamicModels, {
       tools: params.tools.length > 0 && !params.toolsOptional,
-      autoFallback: params.chatMode === 'coding',
+      autoFallback: true,
       manualModelOverrides: params.manualModelOverrides,
       fallbackModelIds: params.fallbackModelIds,
       images: params.messages.some((message) => message.role === 'user'
@@ -586,13 +485,9 @@ export async function streamWithRateLimitFallback(params: {
     const model = candidates[i];
     const apiKey = getApiKeyForProvider(model.provider, params.keys);
     const augmentedPrompt = buildEffortAugmentedPrompt(params.systemPrompt, params.effort, model);
-    const hasEligible = eligibleRoutes(model, params.keys).length > 0;
-    const manualOverride = isCloudProvider(model.provider) && model.provider !== 'kilo' && !hasEligible
-      && normalizeModelId(model.id) === normalizeModelId(params.primaryModelId)
-      && isModelManuallyOverridden(model.id, params.manualModelOverrides);
-
     params.onModelAttemptStart?.(model, i, augmentedPrompt);
     let startedResponse = false;
+    let pendingReasoning = '';
     const routeId = routeKey(model.provider, model.routes?.[0]?.modelId ?? model.id);
     const started = Date.now();
     const dispatch = params.routeFixture && params.fetchFn ? runTransport : dispatchStreamCompletion;
@@ -608,29 +503,48 @@ export async function streamWithRateLimitFallback(params: {
         a2uiEnabled: params.a2uiEnabled,
         websiteBuild: params.websiteBuild,
         isProbe: params.isProbe,
-        manualOverride,
         allowLocalTools: params.allowLocalTools,
         toolsOptional: params.toolsOptional,
         messages: params.prepareMessages?.(model) ?? params.messages,
         tools: params.tools,
         signal: params.signal,
         onEvent: (event) => {
-          if (!startedResponse && (event.type === 'text_delta' || event.type === 'tool_calls' || event.type === 'reasoning_delta')) {
+          if (!startedResponse && event.type === 'reasoning_delta') {
+            pendingReasoning += event.delta;
+            return;
+          }
+          if (!startedResponse && (event.type === 'text_delta' || event.type === 'tool_calls')) {
             startedResponse = true;
+            if (pendingReasoning) params.onEvent({ type: 'reasoning_delta', delta: pendingReasoning });
+            pendingReasoning = '';
             routeHealth.set(routeId, { ...routeHealth.get(routeId), latency: Date.now() - started });
           }
-          params.onEvent(event);
+          if (event.type !== 'done') params.onEvent(event);
         },
         fetchFn: params.fetchFn,
       });
+      if (!startedResponse && isCloudProvider(model.provider)) {
+        throw new ModelUnavailableError(`${model.label} returned no answer or tool calls.`);
+      }
+      if (pendingReasoning) params.onEvent({ type: 'reasoning_delta', delta: pendingReasoning });
+      params.onEvent({ type: 'done' });
       params.onModelAttemptEnd?.('success');
       return { usedModel: model };
     } catch (err) {
       params.onModelAttemptEnd?.(params.signal?.aborted ? 'cancelled' : 'error', err);
       const recoverable = err instanceof RateLimitError || err instanceof ModelUnavailableError || err instanceof ProviderAuthError;
-      if (err instanceof RateLimitError) routeHealth.set(routeId, {
-        ...routeHealth.get(routeId), cooldown: Date.now() + (err.retryAfterMs ?? 60_000),
-      });
+      if (err instanceof RateLimitError && model.provider === 'kilo' && /rate limit exceeded for free models/i.test(err.message)) {
+        kiloCooldownUntil = Date.now() + (err.retryAfterMs ?? 60_000);
+        for (let next = candidates.length - 1; next > i; next--) {
+          if (candidates[next].provider === 'kilo') candidates.splice(next, 1);
+        }
+      }
+      if (err instanceof RateLimitError || (err instanceof ModelUnavailableError && [404, 410, 502, 503, 504].includes(err.status))) {
+        routeHealth.set(routeId, {
+          ...routeHealth.get(routeId),
+          cooldown: Date.now() + (err instanceof RateLimitError ? err.retryAfterMs ?? 60_000 : 30_000),
+        });
+      }
       if (!params.signal?.aborted && !startedResponse && recoverable && i + 1 < candidates.length) {
         const nextModel = candidates[i + 1];
         params.onModelFallback?.(model, nextModel, err.message);
@@ -694,12 +608,9 @@ export async function validateAllConfiguredProviderKeys(
   fetchFn: typeof fetch = fetch
 ): Promise<{
   validation: Partial<Record<CloudProvider, ProviderValidationResult>>;
-  discoveredModels: ModelConfig[];
   catalogs: Array<{ provider: CloudProvider; result: Awaited<ReturnType<typeof validateProviderKey>> }>;
 }> {
   const validation: Partial<Record<CloudProvider, ProviderValidationResult>> = {};
-  const discoveredModels: ModelConfig[] = [];
-  const seenIds = new Set<string>();
 
   const entries = await Promise.all(
     CLOUD_PROVIDERS.map(async (provider) => ({
@@ -711,42 +622,16 @@ export async function validateAllConfiguredProviderKeys(
   );
   for (const { provider, result } of entries) {
     validation[provider] = result.validation;
-    if (result.validation.status === 'valid') {
-      for (const row of result.rows) {
-        if (row.active === false) continue;
-        const id = canonicalIdFor(provider, row.id) ?? row.id;
-        if (!isChatCapableModelId(provider, id, row.supportedGenerationMethods)) continue;
-        const normalizedId = normalizeModelId(id);
-        if (seenIds.has(normalizedId)) continue;
-        seenIds.add(normalizedId);
-        const evidence = evidenceFor({ provider, modelId: row.id });
-        const upstreamId = row.id !== id ? row.id : resolveUpstreamModelId(provider, id);
-        discoveredModels.push({
-          id,
-          ...(upstreamId !== id ? { upstreamModelId: upstreamId } : {}),
-          provider,
-          label: row.displayName || row.name || formatReadableModelSlug(id),
-          description: `${PROVIDER_INFO[provider].name} catalog model`,
-          contextWindow: row.context_length ?? row.context_window ?? row.inputTokenLimit ?? 128_000,
-          supportsThinkingLevel: provider === 'gemini',
-          supportsReasoningEffort: Boolean(
-            row.supported_parameters?.includes('reasoning_effort') || evidence?.reasoning
-          ),
-          isFreeTier: Boolean(catalogRoute(provider, row)),
-        });
-      }
-    }
   }
 
-  return { validation, discoveredModels, catalogs: entries };
+  return { validation, catalogs: entries };
 }
 
 export { classifyProviderFailure };
 
 export async function syncLiveProviderModels(keys: ProviderKeys, fetchFn: typeof fetch = fetch) {
-  const { validation, discoveredModels, catalogs } = await validateAllConfiguredProviderKeys(keys, fetchFn);
+  const { validation, catalogs } = await validateAllConfiguredProviderKeys(keys, fetchFn);
   const models = new Map<string, ModelConfig>();
-  const pending: string[] = [];
   const syncedProviders: string[] = [];
   const transientProviders: CloudProvider[] = [];
   for (const { provider, result } of catalogs) {
@@ -757,20 +642,19 @@ export async function syncLiveProviderModels(keys: ProviderKeys, fetchFn: typeof
       const route = catalogRoute(provider, row);
       if (!route) continue;
       const evidence = evidenceFor(route);
-      const canonical = canonicalIdFor(provider, route.modelId);
-      if (!evidence || !canonical) {
-        pending.push(`${PROVIDER_INFO[provider].name} · ${route.modelId}`);
-        continue;
-      }
+      if (!evidence) continue;
+      const canonical = evidence.canonicalId;
+      const label = CURATED_CLOUD_MODELS.get(canonical);
+      if (!label) continue;
       const checked = { ...route, tools: route.tools && evidence.tools, images: route.images && evidence.images,
         reasoning: route.reasoning && evidence.reasoning };
       const model = models.get(canonical);
       if (model) model.routes?.push(checked);
       else models.set(canonical, {
-        id: canonical, provider, label: row.name?.replace(/\s*\(free\)$/i, '') || formatReadableModelSlug(canonical),
+        id: canonical, provider, label,
         description: 'Verified free cloud model', isFreeTier: true, contextWindow: checked.contextWindow, routes: [checked],
       });
     }
   }
-  return { models: [...models.values()], pending, syncedProviders, transientProviders, validation, discoveredModels };
+  return { models: [...models.values()], syncedProviders, transientProviders, validation };
 }

@@ -32,7 +32,6 @@ test('the selector includes one canonical model and hides rediscovered unknown c
   const mockFetch: typeof fetch = async () => Response.json({ data: [beam, { ...beam, id: 'unknown/free' }] });
   const discovered = await syncLiveProviderModels({}, mockFetch);
   assert.deepEqual(discovered.models.map((model) => model.id), ['reflection/beam']);
-  assert.deepEqual(discovered.pending, ['Kilo Gateway · unknown/free']);
   assert.deepEqual(getAvailableModels({}, discovered.models).filter((model) => model.routes?.length).map((model) => model.id), ['reflection/beam']);
   assert.equal(normalizeModelId('openai/gpt-oss-120b:free'), normalizeModelId('@cf/openai/gpt-oss-120b'));
   assert.notEqual(normalizeModelId('llama-3.3-70b-versatile'), normalizeModelId('openai/gpt-oss-120b'));
@@ -149,11 +148,54 @@ test('catalog refresh keeps previously checked routes only for temporary failure
   assert.deepEqual(changed[0].routes?.map((route) => route.provider), ['kilo']);
 });
 
-test('older model names remain discoverable without enabling an unverified route', () => {
+test('unavailable list only includes the five shortlisted models', () => {
   const available = getAvailableModels({ gemini: 'saved', groq: 'saved' });
   const older = getUnavailableCatalogModels(available);
-  assert.ok(older.some((model) => model.id === 'openai/gpt-oss-120b'));
-  assert.ok(older.some((model) => model.id === 'qwen/qwen3.7-plus:free'));
+  assert.equal(older.length, 5);
+  assert.ok(older.some((model) => model.id === 'qwen/qwen3.8-27b'));
   assert.ok(!older.some((model) => model.id === 'openrouter/free'));
   assert.ok(!available.some((model) => model.id === 'openai/gpt-oss-120b'));
+});
+
+test('automatic routing drops a failed reasoning-only attempt and delivers the replacement answer', async () => {
+  const deepseek = { id: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', owned_by: 'system' };
+  const keys = { modelscope: 'fixture' };
+  const requests: string[] = [];
+  const output: string[] = [];
+  const fetchFn: typeof fetch = async (url, init) => {
+    if (init?.method !== 'POST') return Response.json({ data: String(url).includes('modelscope') ? [deepseek] : [beam] });
+    const { model } = JSON.parse(String(init.body));
+    requests.push(model);
+    return new Response(model === deepseek.id
+      ? 'data: {"choices":[{"delta":{"reasoning_content":"unfinished reasoning"}}]}\n\ndata: [DONE]\n\n'
+      : stream);
+  };
+  const { models } = await syncLiveProviderModels(keys, fetchFn);
+  const result = await streamWithRateLimitFallback({
+    primaryModelId: 'cloud-auto', keys, dynamicModels: models, systemPrompt: '',
+    effort: 'low', messages: [], tools: [], fetchFn,
+    onEvent: (event) => output.push('delta' in event ? event.delta : event.type),
+  });
+  assert.deepEqual(requests, [deepseek.id, beam.id]);
+  assert.deepEqual(output, ['ok', 'done']);
+  assert.equal(result.usedModel.id, 'reflection/beam');
+});
+
+test('a provider finish frame completes a stream even when the connection stays open', { timeout: 1_000 }, async () => {
+  const { models } = await syncLiveProviderModels({}, async () => Response.json({ data: [beam] }));
+  let closed = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"finished"},"finish_reason":"stop"}]}\n\n'));
+    },
+    cancel() { closed = true; },
+  });
+  const events: string[] = [];
+  await streamWithRateLimitFallback({
+    primaryModelId: 'reflection/beam', keys: {}, dynamicModels: models, systemPrompt: '', effort: 'low', messages: [], tools: [],
+    fetchFn: async (_url, init) => init?.method === 'POST' ? new Response(body) : Response.json({ data: [beam] }),
+    onEvent: (event) => events.push('delta' in event ? event.delta : event.type),
+  });
+  assert.equal(closed, true);
+  assert.deepEqual(events, ['finished', 'done']);
 });

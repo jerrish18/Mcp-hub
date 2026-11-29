@@ -63,7 +63,8 @@ export function supportsCodingRole(model: ModelConfig, role: CodingRole): boolea
 function codingRoleAssignment(
   role: CodingRole, orchestration: CodeOrchestrationSettings | undefined, activeModelId: string
 ) {
-  const assignment = orchestration?.mode === 'single' ? activeModelId : orchestration?.roles[role];
+  const assignment = activeModelId === 'demo-sandbox' || activeModelId.startsWith('local:') || orchestration?.mode === 'single'
+    ? activeModelId : orchestration?.roles[role];
   return assignment ? normalizeModelId(assignment) : null;
 }
 
@@ -79,7 +80,7 @@ export function resolveCodingRoleModel(
   const automatic = usable.filter(isAutomaticCodingModel);
   const defaults = selectDefaultRoleModels(automatic);
   const assignment = codingRoleAssignment(role, orchestration, activeModelId);
-  const defaultId = mode === 'single' ? defaults.architect : defaults[role];
+  const defaultId = mode === 'single' ? defaults.coder : defaults[role];
   const matched =
     (assignment ? usable.find((model) => normalizeModelId(model.id) === assignment) : undefined) ??
     automatic.find((model) => model.id === defaultId) ??
@@ -692,7 +693,10 @@ export async function runCodingPlanPhase(params: RunCodingPlanParams): Promise<{
     providerValidation,
   });
   const architectTarget = resolveCodingRoleModel('architect', orchestration, availableModels, activeModelId);
-  if (signal?.aborted) throw new DOMException('Planning stopped', 'AbortError');
+  if (signal.aborted) throw new DOMException('Planning stopped', 'AbortError');
+  if (architectTarget.model.provider === 'demo' && activeModelId !== 'demo-sandbox') {
+    throw new Error('No verified coding model is available. Refresh models or add a provider key in Settings.');
+  }
   const autoRun = Boolean(orchestration.autoRun);
   const workspaceReadTools = buildWorkspaceToolDefinitions().filter((t) => t.isReadOnly);
 
@@ -918,6 +922,9 @@ export async function runCodingExecutionPhase(params: {
   });
   const coderTarget = resolveCodingRoleModel('coder', orchestration, availableModels, activeModelId);
   const reviewerTarget = resolveCodingRoleModel('reviewer', orchestration, availableModels, activeModelId);
+  if (coderTarget.model.provider === 'demo' && activeModelId !== 'demo-sandbox') {
+    throw new Error('No verified coding model is available. Refresh models or add a provider key in Settings.');
+  }
 
   const workingPlan: CodingPlan = {
     ...params.plan,
@@ -1416,30 +1423,29 @@ export async function runCodingExecutionPhase(params: {
   }
 
   if (signal.aborted) return stopExecution();
-  workingPlan.verificationErrors = verifyReport.ok ? [] : [...verifyReport.errors];
-  workingPlan.phase = verifyReport.ok ? 'completed' : 'failed';
-  if (verifyReport.ok) {
+  const taskErrors = workingPlan.tasks
+    .filter((task) => task.status !== 'completed')
+    .map((task) => `${task.title}: ${task.error ?? 'Task did not complete.'}`);
+  const files = vfs.getFilesSnapshot();
+  const manifestErrors = workingPlan.fileManifest.flatMap(({ path, action }) => {
+    const exists = Boolean(files[path] && files[path].status !== 'deleted');
+    if (action === 'delete') return exists ? [`${path}: planned deletion is incomplete.`] : [];
+    return exists ? [] : [`${path}: planned file is missing.`];
+  });
+  const errors = [...taskErrors, ...manifestErrors, ...verifyReport.errors];
+  workingPlan.verificationErrors = errors;
+  workingPlan.phase = errors.length ? 'failed' : 'completed';
+  if (!errors.length) {
     workingPlan.requirements = workingPlan.requirements.map((r) => ({ ...r, checked: true }));
-    workingPlan.subagentTraces.push({
-      id: `sub_verify_final_${Date.now()}`,
-      phase: 'verifying',
-      role: 'reviewer',
-      modelId: reviewerTarget.model.id,
-      provider: reviewerTarget.model.provider,
-      tokens: 90,
-      durationMs: 12,
-      status: 'ok',
-    });
   }
-
   const finalSession = syncLive();
   const artifactJson = buildWorkspaceArtifactAppJson(finalSession.files, workingPlan.summary.slice(0, 48));
   const changedCount = Object.values(finalSession.diffs).length;
   const activeCount = Object.values(finalSession.files).filter((f) => f.status !== 'deleted').length;
 
-  const summaryHeader = verifyReport.ok
+  const summaryHeader = errors.length === 0
     ? `### Build & Verification Complete\n\nImplemented **${activeCount} file(s)** (${changedCount} diff(s) tracked) and passed all verification checks${workingPlan.repairAttempts > 0 ? ` after ${workingPlan.repairAttempts} self-healing pass(es)` : ''}.`
-    : `### Verification Finished with ${verifyReport.errors.length} Issue(s)\n\n${verifyReport.errors.map((e) => `- ${e}`).join('\n')}`;
+    : `### Verification Finished with ${errors.length} Issue(s)\n\n${errors.map((e) => `- ${e}`).join('\n')}`;
 
   const finalText = artifactJson
     ? `${summaryHeader}\n\n\`\`\`artifact-app\n${artifactJson}\n\`\`\``
