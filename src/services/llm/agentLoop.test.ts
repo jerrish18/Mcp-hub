@@ -345,7 +345,7 @@ test('syncLiveProviderModels excludes zero-price candidates without live verific
     { openrouter: 'sk-or-v1-test' },
     mockFetch
   );
-  assert.deepEqual(synced.syncedProviders, ['OpenRouter']);
+  assert.deepEqual(synced.syncedProviders, []);
   assert.deepEqual(synced.models, []);
 });
 

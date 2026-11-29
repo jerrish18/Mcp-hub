@@ -30,7 +30,7 @@ Local-first **Model Context Protocol (MCP)** and AI workspace for Android/iOS (R
 │   │   ├── llm/
 │   │   │   ├── types.ts                # Provider-agnostic streaming & tool-calling types
 │   │   │   ├── gemini.ts               # Google Gemini streaming + thinkingLevel adapter
-│   │   │   ├── openaiCompatible.ts     # Groq & OpenRouter streaming + reasoning_effort adapter
+│   │   │   ├── openaiCompatible.ts     # OpenAI-compatible streaming adapter
 │   │   │   ├── demoProvider.ts         # Deterministic local simulator with Always-On A2UI widgets
 │   │   │   ├── provider.ts             # Provider router, effort prompts & 429 auto-fallback
 │   │   │   ├── agentLoop.ts            # Multi-step loop, parallel reads, prompt-injection guard, trace & policies
@@ -58,7 +58,7 @@ Local-first **Model Context Protocol (MCP)** and AI workspace for Android/iOS (R
 
 ## How to Get Free API Keys (Zero Cost)
 
-Use **Settings → Provider API keys** for authenticated providers. Kilo Gateway uses anonymous free access. OpenRouter and NVIDIA Build keys can be saved in the existing encrypted vault. The cloud picker contains a five-model shortlist. Each model appears once when at least one of its verified free routes is available. Refreshing checks those routes for eligibility.
+Use **Settings → Provider API keys** to connect Gemini with an AI Studio project that has billing disabled. Kilo provides keyless backup. **Automatic free model** prefers Gemini when its route is available. [Provider setup and limits](docs/free-providers.md)
 
 Choose **Code** in Chat to prioritize verified coding models for implementation, debugging, and repository work. Coding mode uses your existing MCP tool permissions and approvals.
 
@@ -73,7 +73,7 @@ See [free provider documentation](docs/free-providers.md) for provider status, e
 - **Mobile (`mobile/`)**: Provider API keys and MCP server tokens are stored in native OS Keychain (iOS) / Android Keystore via `expo-secure-store`, with cold-start and background-timeout biometric lock.
 - **Web (`src/`)**: Uses WebCrypto AES-GCM encryption. By default, for zero-friction local usage, a device-local key is stored in `localStorage` alongside ciphertext (this deters casual plain-text inspection, not a determined XSS script). For stronger protection in shared or browser-persisted sessions, enable the optional **Passphrase-Derived Vault Key** in **Settings** (PBKDF2-SHA256, 250,000 iterations), which derives the AES-GCM key exclusively in memory and locks on reload.
 - **Prompt-Injection Guard & Tool Policies**: External tool results are wrapped in `<untrusted_tool_output>` tags, scanned for override/exfiltration patterns, and forced through interactive write approval even if `Always allow` was previously granted. Per-tool `allow | ask | deny` rules and expiring `1h / 24h / 7d` allowances are configurable per agent or globally in Settings.
-- **Control & Auth Server (`server.ts`)**: Configure `AUTH_SESSION_SECRET` in production to allow signed-in MCP Hub accounts to issue App API keys in Settings. Each account key works with that account’s connected browser workspace. Configure `MCP_HUB_ADMIN_TOKEN` separately to manage instance-wide keys. The OpenRouter provider key belongs in Provider API Keys. Control activity audit entries are persisted to `.data/control-activity.json` with secret redaction.
+- **Control & Auth Server (`server.ts`)**: Configure `AUTH_SESSION_SECRET` in production to allow signed-in MCP Hub accounts to issue App API keys in Settings. Each account key works with that account’s connected browser workspace. Configure `MCP_HUB_ADMIN_TOKEN` separately to manage instance-wide keys. Control activity audit entries are persisted to `.data/control-activity.json` with secret redaction.
 
 ---
 

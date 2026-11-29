@@ -487,11 +487,10 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
   const mockFetch: typeof fetch = async (url, init) => {
     if (!init?.method || init.method === 'GET') {
       const hostname = new URL(String(url)).hostname;
-      if (hostname.includes('nvidia.com')) {
-        return Response.json({ data: [{ id: 'nvidia/nemotron-3-ultra-550b-a55b' }, { id: 'nvidia/nemotron-3.5-super-vl-120b-a12b' }] });
-      }
-      if (hostname.includes('modelscope.')) {
-        return Response.json({ data: [{ id: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', owned_by: 'system' }] });
+      if (hostname.includes('kilo.ai')) {
+        return Response.json({ data: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'reflection/beam-free'].map((id) => ({
+          id, isFree: true, pricing: { prompt: 0, completion: 0 }, supported_parameters: ['tools', 'reasoning'],
+        })) });
       }
       return Response.json({ data: [] });
     }
@@ -578,12 +577,12 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
     );
   };
 
-  const keys: ProviderKeys = { nvidia: 'nvapi-live-test-key', modelscope: 'ms-fixture' };
+  const keys: ProviderKeys = {};
   const { models, validation } = await syncLiveProviderModels(keys, mockFetch);
   const choices = getOrchestratorModels({ keys, dynamicModels: models, providerValidation: validation });
   const cloudIds = choices.filter((m) => m.provider !== 'demo').map((model) => model.id).sort();
   assert.deepEqual(cloudIds, [
-    'deepseek-ai/deepseek-v4.1-flash-1017', 'nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b'
+    'nvidia/nemotron-3-ultra-550b-a55b', 'reflection/beam'
   ]);
   const single: CodeOrchestrationSettings = { mode: 'single', roles: { architect: null, coder: null, reviewer: null }, autoRun: false };
   const singleRoles = (['architect', 'coder', 'reviewer'] as const)
@@ -595,7 +594,7 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
     mode: 'custom',
     roles: {
       architect: 'nvidia/nemotron-3-ultra-550b-a55b',
-      coder: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      coder: 'reflection/beam',
       reviewer: 'nvidia/nemotron-3-ultra-550b-a55b',
     },
     autoRun: true,
@@ -637,7 +636,7 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
   });
 
   assert.equal(planRes.plan.summary, 'Build Coffee Site');
-  assert.equal(requests[0].model, 'nvidia/nemotron-3-ultra-550b-a55b');
+  assert.equal(requests[0].model, 'nvidia/nemotron-3-ultra-550b-a55b:free');
   assert.equal(requests[0].system.includes('start directly with the fenced artifact-app JSON'), false);
 
   const execRes = await runCodingExecutionPhase({
@@ -662,11 +661,11 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
 
   assert.equal(execRes.plan.phase, 'completed');
   assert.ok(execRes.session.files['index.html']);
-  assert.equal(requests[1].model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+  assert.equal(requests[1].model, 'reflection/beam-free');
   assert.equal(requests[1].system.includes('start directly with the fenced artifact-app JSON'), false);
   assert.equal(fallbacks.length, 1);
-  assert.equal(fallbacks[0].from, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
-  assert.notEqual(fallbacks[0].to, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+  assert.equal(fallbacks[0].from, 'reflection/beam');
+  assert.notEqual(fallbacks[0].to, 'reflection/beam');
 
   const failed = await runCodingExecutionPhase({
     plan: planRes.plan,

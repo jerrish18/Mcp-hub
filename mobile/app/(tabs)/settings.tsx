@@ -2,6 +2,7 @@ import { WorkspaceCard, WorkspaceHeading, useWorkspaceTheme, workspaceBlue } fro
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useEffect, useState } from 'react';
 import {
+  Linking,
   Pressable,
   ScrollView,
   Switch,
@@ -18,13 +19,7 @@ import { loadMobilePrefs, saveMobilePrefs } from '../../services/storage/mobileP
 
 export default function MobileSettingsScreen() {
   const [gemini, setGemini] = useState('');
-  const [groq, setGroq] = useState('');
-  const [openrouter, setOpenrouter] = useState('');
-  const [modelscope, setModelscope] = useState('');
-  const [amd, setAmd] = useState('');
-  const [nvidia, setNvidia] = useState('');
-  const [cloudflare, setCloudflare] = useState('');
-  const [cloudflareAccountId, setCloudflareAccountId] = useState('');
+  const [geminiFreeProjectConfirmed, setGeminiFreeProjectConfirmed] = useState(false);
   const [oledBlack, setOledBlack] = useState(false);
   const [biometricLockEnabled, setBiometricLockEnabled] = useState(false);
   const [confirmBeforeWrite, setConfirmBeforeWrite] = useState(true);
@@ -36,13 +31,7 @@ export default function MobileSettingsScreen() {
   useEffect(() => {
     void loadProviderKeys().then((keys) => {
       setGemini(keys.gemini ?? '');
-      setGroq(keys.groq ?? '');
-      setOpenrouter(keys.openrouter ?? '');
-      setNvidia(keys.nvidia ?? '');
-      setModelscope(keys.modelscope ?? '');
-      setAmd(keys.amd ?? '');
-      setCloudflare(keys.cloudflare ?? '');
-      setCloudflareAccountId(keys.cloudflareAccountId ?? '');
+      setGeminiFreeProjectConfirmed(keys.geminiFreeProjectConfirmed === true);
       void validateAllConfiguredProviderKeys(keys, expoFetch as unknown as typeof fetch)
         .then(({ validation }) => setProviderValidation(validation))
         .catch(() => {});
@@ -58,19 +47,13 @@ export default function MobileSettingsScreen() {
   const theme = useWorkspaceTheme(oledBlack);
   const isDark = theme.dark;
 
-  const currentKeysFromInputs = (): ProviderKeys => ({
-    gemini: gemini.trim() || undefined,
-    groq: groq.trim() || undefined,
-    openrouter: openrouter.trim() || undefined,
-    nvidia: nvidia.trim() || undefined,
-    modelscope: modelscope.trim() || undefined,
-    amd: amd.trim() || undefined,
-    cloudflare: cloudflare.trim() || undefined,
-    cloudflareAccountId: cloudflareAccountId.trim() || undefined,
-  });
-
   const handleSave = async () => {
-    const nextKeys = currentKeysFromInputs();
+    const currentKeys: ProviderKeys = await loadProviderKeys();
+    const nextKeys: ProviderKeys = {
+      ...currentKeys,
+      gemini: gemini.trim() || undefined,
+      geminiFreeProjectConfirmed: Boolean(gemini.trim() && geminiFreeProjectConfirmed),
+    };
     await saveProviderKeys(nextKeys);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
@@ -102,7 +85,7 @@ export default function MobileSettingsScreen() {
     });
   };
 
-  const configuredStatuses = (['gemini', 'groq', 'openrouter', 'nvidia', 'modelscope', 'amd', 'cloudflare'] as CloudProvider[])
+  const configuredStatuses = (['gemini'] as const)
     .map((p) => providerValidation[p])
     .filter((v): v is ProviderValidationResult => Boolean(v && v.status !== 'unconfigured'));
 
@@ -176,7 +159,10 @@ export default function MobileSettingsScreen() {
           </Text>
           <TextInput
             value={gemini}
-            onChangeText={setGemini}
+            onChangeText={(value) => {
+              setGemini(value);
+              setGeminiFreeProjectConfirmed(false);
+            }}
             secureTextEntry
             placeholder="Google Gemini API key"
             accessibilityLabel="Google Gemini API key"
@@ -191,53 +177,15 @@ export default function MobileSettingsScreen() {
               borderColor: theme.border,
             }}
           />
-          <TextInput
-            value={groq}
-            onChangeText={setGroq}
-            secureTextEntry
-            placeholder="Groq API key"
-            accessibilityLabel="Groq API key"
-            placeholderTextColor={theme.muted}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              backgroundColor: theme.panel,
-              color: theme.text,
-              borderWidth: 1,
-              borderColor: theme.border,
-            }}
-          />
-          <TextInput
-            value={openrouter}
-            onChangeText={setOpenrouter}
-            secureTextEntry
-            placeholder="OpenRouter API key"
-            accessibilityLabel="OpenRouter API key"
-            placeholderTextColor={theme.muted}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              backgroundColor: theme.panel,
-              color: theme.text,
-              borderWidth: 1,
-              borderColor: theme.border,
-            }}
-          />
-          {([
-            ['NVIDIA Build API key', nvidia, setNvidia],
-            ['ModelScope access token', modelscope, setModelscope],
-            ['AMD Token Factory key', amd, setAmd],
-            ['Cloudflare Workers AI token', cloudflare, setCloudflare],
-            ['Cloudflare account ID', cloudflareAccountId, setCloudflareAccountId],
-          ] as const).map(([label, value, onChangeText]) => (
-            <TextInput key={label} value={value} onChangeText={onChangeText} secureTextEntry
-              autoCapitalize="none" placeholder={label} accessibilityLabel={label}
-              placeholderTextColor={theme.muted}
-              style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: theme.panel,
-                color: theme.text, borderWidth: 1, borderColor: theme.border }} />
-          ))}
+          <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(PROVIDER_INFO.gemini.signupUrl)}
+            style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Text style={{ color: workspaceBlue }}>Open Google AI Studio</Text>
+          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={{ color: theme.text, flex: 1 }}>This key is from an AI Studio project with billing disabled.</Text>
+            <Switch accessibilityLabel="Gemini project has billing disabled" disabled={!gemini.trim()}
+              value={geminiFreeProjectConfirmed} onValueChange={setGeminiFreeProjectConfirmed} />
+          </View>
           {configuredStatuses.length > 0 && (
             <View style={{ gap: 4 }}>
               {configuredStatuses.map((status) => (
@@ -254,7 +202,7 @@ export default function MobileSettingsScreen() {
             </View>
           )}
           <Text style={{ fontSize: 12, color: theme.muted }}>
-            Saving keys checks each provider directly via /models. Non-free or blocked routes can still be enabled individually in the chat Model Picker.
+            Check your project in AI Studio and disconnect this key before enabling billing. Kilo is available without a key.
           </Text>
           <Pressable
             onPress={() => void handleSave()}

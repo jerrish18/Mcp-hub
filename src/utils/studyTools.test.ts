@@ -136,19 +136,19 @@ test('getShortModelName and mergeModelCatalog preserve clean friendly labels ins
 
   const merged = mergeModelCatalog([
     {
-      id: 'qwen/qwen3.8-27b',
-      provider: 'modelscope',
-      label: 'Qwen/Qwen3.8-27B',
-      description: 'ModelScope model',
+      id: 'reflection/beam',
+      provider: 'kilo',
+      label: 'reflection/beam-free',
+      description: 'Kilo model',
       contextWindow: 131_072,
       supportsReasoningEffort: true,
       isFreeTier: true,
     },
   ]);
 
-  const qwen = merged.find((m) => m.id === 'qwen/qwen3.8-27b');
-  assert.ok(qwen);
-  assert.equal(getShortModelName(qwen), 'Qwen 3.8 27B');
+  const beam = merged.find((m) => m.id === 'reflection/beam');
+  assert.ok(beam);
+  assert.equal(getShortModelName(beam), 'Reflection Beam');
   assert.equal(getShortModelName(FREE_MODELS[0]), 'Sandbox Demo');
 });
 

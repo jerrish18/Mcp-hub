@@ -8,19 +8,18 @@ interface OnboardingModalProps {
 }
 
 export function OnboardingModal({ onComplete }: OnboardingModalProps) {
-  const { setProviderKeys, updateSettings, enableDemoSandbox, servers, setActiveModel } = useHubStore();
+  const { providerKeys, setProviderKeys, updateSettings, enableDemoSandbox, servers, setActiveModel } = useHubStore();
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [provider, setProvider] = useState<'gemini' | 'groq' | 'openrouter'>('gemini');
+  const [freeProjectConfirmed, setFreeProjectConfirmed] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState('');
 
   const handleSaveKeyAndNext = async () => {
     const trimmed = apiKeyInput.trim();
     if (trimmed) {
-      await setProviderKeys({ [provider]: trimmed });
-      if (provider === 'gemini') setActiveModel('gemini-4-hydrogen');
-      if (provider === 'groq') setActiveModel('openai/gpt-oss-120b');
-      if (provider === 'openrouter') setActiveModel('openrouter/free');
+      if (!freeProjectConfirmed) return;
+      await setProviderKeys({ ...providerKeys, gemini: trimmed, geminiFreeProjectConfirmed: true });
     }
+    setActiveModel('cloud-auto');
     setStep(2);
   };
 
@@ -73,48 +72,41 @@ export function OnboardingModal({ onComplete }: OnboardingModalProps) {
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
               <KeyRound className="w-4 h-4 text-blue-600" />
-              <span>Add a provider API key</span>
+              <span>Connect Google Gemini</span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Your key is encrypted locally and talks directly to the provider over HTTPS. Or skip to try the built-in Sandbox Simulator.
+              Use an AI Studio project with billing disabled. You can skip this step and chat through Kilo without a key.
             </p>
-
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-              {(['gemini', 'groq', 'openrouter'] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setProvider(p)}
-                  className={`min-h-[40px] rounded-lg text-xs font-medium capitalize transition-colors ${
-                    provider === p
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {p === 'openrouter' ? 'OpenRouter' : p}
-                </button>
-              ))}
-            </div>
 
             <div>
               <input
                 type="password"
                 value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder={`Paste ${PROVIDER_INFO[provider].name} key (${PROVIDER_INFO[provider].keyHint})`}
+                onChange={(event) => {
+                  setApiKeyInput(event.target.value);
+                  setFreeProjectConfirmed(false);
+                }}
+                placeholder={`Paste ${PROVIDER_INFO.gemini.name} key (${PROVIDER_INFO.gemini.keyHint})`}
                 aria-label="Provider API key"
                 className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-white"
               />
               <a
-                href={PROVIDER_INFO[provider].signupUrl}
+                href={PROVIDER_INFO.gemini.signupUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-block mt-1.5 text-xs text-blue-600 dark:text-blue-400 hover:underline"
               >
-                Get a free {PROVIDER_INFO[provider].name} API key
+                Get a free {PROVIDER_INFO.gemini.name} API key
               </a>
             </div>
 
+            {apiKeyInput.trim() && (
+              <label className="flex min-h-[44px] items-center gap-2 text-sm">
+                <input type="checkbox" checked={freeProjectConfirmed}
+                  onChange={(event) => setFreeProjectConfirmed(event.target.checked)} />
+                This key is from a project with billing disabled.
+              </label>
+            )}
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
@@ -126,6 +118,7 @@ export function OnboardingModal({ onComplete }: OnboardingModalProps) {
               <button
                 type="button"
                 onClick={handleSaveKeyAndNext}
+                disabled={Boolean(apiKeyInput.trim() && !freeProjectConfirmed)}
                 style={{
                   backgroundColor: 'var(--m3-primary)',
                   color: 'var(--m3-on-primary)',

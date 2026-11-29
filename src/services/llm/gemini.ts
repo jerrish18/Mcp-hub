@@ -17,8 +17,7 @@ function mapEffortToGeminiThinkingLevel(
   modelId: string
 ): string {
   const lower = modelId.toLowerCase();
-  const isFastTier =
-    lower.includes('hydrogen') || lower.includes('flash') || lower.includes('lite');
+  const isFastTier = lower.includes('lite');
   if (isFastTier) {
     switch (effort) {
       case 'low':
@@ -207,7 +206,8 @@ export async function streamGeminiCompletion(req: StreamCompletionRequest): Prom
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
           ...(usingProxy ? { 'X-MCPHub-UI': '1' } : {}),
-          ...(usingProxy && req.manualOverride ? { 'X-MCPHub-Manual-Override': '1' } : {}),
+          ...(usingProxy && req.credentials?.geminiFreeProjectConfirmed
+            ? { 'X-MCPHub-Gemini-Free-Project': '1' } : {}),
         },
         body: JSON.stringify(
           usingProxy ? { model: model.id, payload: body } : body
@@ -275,7 +275,9 @@ export async function streamGeminiCompletion(req: StreamCompletionRequest): Prom
 
   if (res.status === 429) {
     const errText = extractReadableApiError(await res.text());
-    throw new RateLimitError(`Gemini rate limit (429): ${redactSecrets(errText, [apiKey])}`);
+    const retryAfter = res.headers.get('retry-after');
+    const delay = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : undefined;
+    throw new RateLimitError(`Gemini rate limit (429): ${redactSecrets(errText, [apiKey])}`, delay);
   }
   if (res.status === 401 || res.status === 403) {
     const errText = extractReadableApiError(await res.text());
@@ -309,16 +311,17 @@ export async function streamGeminiCompletion(req: StreamCompletionRequest): Prom
   }
 
   if (!res.body) {
-    throw new Error('Gemini API returned an empty response stream.');
+    throw new ModelUnavailableError('Gemini API returned an empty response stream.');
   }
 
   const collectedCalls: LlmToolCall[] = [];
   const collectedCitations = new Map<string, GroundingCitation>();
   let pendingThoughtSignature: string | undefined;
   let emittedText = false;
+  let finished = false;
 
   try {
-    for await (const raw of streamSseData(res.body)) {
+    for await (const raw of streamSseData(res.body, () => { finished = true; })) {
     let chunk: {
       error?: { message?: string; code?: number; status?: string };
       candidates?: Array<{
@@ -401,8 +404,9 @@ export async function streamGeminiCompletion(req: StreamCompletionRequest): Prom
         });
       }
     }
+    if (candidate?.finishReason) finished = true;
     if (candidate?.finishReason === 'MAX_TOKENS') {
-      throw new Error('The model reached its output limit. Try a model with a larger output limit or generate the project in smaller parts.');
+      throw new ModelUnavailableError('The model reached its output limit. Try a model with a larger output limit or generate the project in smaller parts.');
     }
     if (
       (candidate?.finishReason === 'SAFETY' ||
@@ -421,6 +425,9 @@ export async function streamGeminiCompletion(req: StreamCompletionRequest): Prom
     throw err;
   }
 
+  if (!finished && req.credentials?.geminiFreeProjectConfirmed) {
+    throw new ModelUnavailableError('Gemini ended the response before completion. Any received text is kept.');
+  }
   if (collectedCitations.size > 0) {
     onEvent({ type: 'citations', citations: Array.from(collectedCitations.values()) });
   }

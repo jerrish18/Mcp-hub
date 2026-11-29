@@ -44,7 +44,8 @@ test('decoupled key validation marks valid Gemini, Groq, and NVIDIA keys indepen
       nvidia: 'nvapi-test-123',
       openrouter: 'sk-or-bad-key',
     },
-    fetchFn
+    fetchFn,
+    ['gemini', 'groq', 'nvidia', 'openrouter'],
   );
 
   assert.equal(validation.gemini?.status, 'valid');
@@ -381,11 +382,11 @@ test('NVIDIA Minimax M3.1 Flash and Kimi K3.1 Pro send provider-specific reasoni
 test('dispatchStreamCompletion propagates 401/429 ProviderCatalogError instead of masking it as missing free route', async () => {
   const model = {
     ...getModelById('nvidia/nemotron-3-ultra-550b-a55b'),
-    provider: 'nvidia' as const,
+    provider: 'kilo' as const,
     routes: [
       {
-        provider: 'nvidia' as const,
-        modelId: 'nvidia/nemotron-3-ultra-550b-a55b',
+        provider: 'kilo' as const,
+        modelId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
         contextWindow: 1_000_000,
         tools: true,
         images: true,
@@ -546,18 +547,18 @@ test('openaiCompatible supports non-SSE JSON responses, reused-index tool_calls,
   assert.equal(classifyProviderFailure(422, 'Unsupported field').badge, 'Unsupported Param (422)');
 });
 
-test('freeAiRouter forwards shortlisted NVIDIA inference without injecting max_tokens 24576', async () => {
+test('freeAiRouter forwards shortlisted Kilo inference without injecting max_tokens 24576', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUpstreamPayload: Record<string, unknown> = {};
   let upstreamModelsCalls = 0;
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.startsWith('https://integrate.api.nvidia.com/v1/models')) {
+    if (url.startsWith('https://ai-gateway.kilo.ai/api/v1/models')) {
       upstreamModelsCalls += 1;
-      return Response.json({ data: [{ id: 'nvidia/nemotron-3-ultra-550b-a55b' }] });
+      return Response.json({ data: [{ id: 'nvidia/nemotron-3-ultra-550b-a55b:free', isFree: true, pricing: { prompt: 0, completion: 0 } }] });
     }
-    if (url.startsWith('https://integrate.api.nvidia.com/v1/chat/completions')) {
+    if (url.startsWith('https://ai-gateway.kilo.ai/api/v1/chat/completions')) {
       capturedUpstreamPayload = JSON.parse(String(init?.body ?? '{}'));
       return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', {
         status: 200,
@@ -581,15 +582,14 @@ test('freeAiRouter forwards shortlisted NVIDIA inference without injecting max_t
 
   try {
     for (let i = 0; i < 2; i++) {
-      const res = await originalFetch(`${baseUrl}/api/free-ai/nvidia/chat/completions`, {
+      const res = await originalFetch(`${baseUrl}/api/free-ai/kilo/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-MCPHub-UI': '1',
-          Authorization: 'Bearer nvapi-router-cache-test',
         },
         body: JSON.stringify({
-          model: 'nvidia/nemotron-3-ultra-550b-a55b',
+          model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
           messages: [{ role: 'user', content: 'Hello' }],
           chat_template_kwargs: { reasoning_effort: 'high' },
         }),
@@ -635,3 +635,49 @@ test('openaiCompatible resolves canonical upstream IDs', async () => {
   });
 });
 
+
+test('Gemini web relay requires confirmation and keeps only standard inference and MCP functions', async () => {
+  const originalFetch = globalThis.fetch;
+  const sent: Record<string, unknown>[] = [];
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).startsWith('https://generativelanguage.googleapis.com/')) return originalFetch(input, init);
+    assert.match(String(input), /gemini-4-hydrogen:streamGenerateContent/);
+    assert.equal(new Headers(init?.headers).get('x-goog-api-key'), 'fixture');
+    sent.push(JSON.parse(String(init?.body)));
+    return new Response('data: {"candidates":[{"finishReason":"STOP"}]}\n\n');
+  };
+  const app = express();
+  app.use('/api', createFreeAiRouter());
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    if (!server.listening) await new Promise<void>((resolve) => server.once('listening', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const url = `http://127.0.0.1:${address.port}/api/free-ai/gemini/chat/completions`;
+    const declared = { name: 'lookup' };
+    const body = JSON.stringify({
+      model: 'gemini-4-hydrogen',
+      payload: {
+        contents: [{ role: 'user', parts: [{ text: 'Hello' }] }],
+        tools: [{ googleSearch: {} }, { functionDeclarations: [declared] }],
+        generationConfig: { thinkingConfig: { thinkingLevel: 'LOW' } },
+        serviceTier: 'priority',
+      },
+    });
+    const headers = { 'Content-Type': 'application/json', 'X-MCPHub-UI': '1', 'x-goog-api-key': 'fixture' };
+    const blocked = await originalFetch(url, { method: 'POST', headers, body });
+    assert.equal(blocked.status, 403);
+    assert.equal(sent.length, 0);
+    const allowed = await originalFetch(url, {
+      method: 'POST', headers: { ...headers, 'X-MCPHub-Gemini-Free-Project': '1' }, body,
+    });
+    assert.equal(allowed.status, 200);
+    await allowed.text();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].tools, [{ functionDeclarations: [declared] }]);
+    assert.equal(sent[0].serviceTier, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

@@ -1,4 +1,4 @@
-import { CURATED_CLOUD_MODELS } from '../config/freeRouteEvidence.ts';
+import { GEMINI_PRIMARY_MODEL_ID } from '../config/freeRouteEvidence.ts';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { Router, json } from 'express';
@@ -8,6 +8,7 @@ import {
   type CatalogRow,
   CLOUD_PROVIDERS,
   evidenceFor,
+  isCuratedRoute,
   ProviderCatalogError,
   providerEndpoint,
   readProviderCatalog,
@@ -129,7 +130,11 @@ export function createFreeAiRouter() {
         return;
       }
       if (provider === 'gemini') {
-        res.status(403).json({ error: 'This provider has no route in the verified free shortlist.' });
+        if (req.get('X-MCPHub-Gemini-Free-Project') !== '1') {
+          res.status(403).json({ error: 'Confirm your Gemini key uses a project with billing disabled.' });
+          return;
+        }
+        await relayGeminiInference(endpoint, token, headers, req.body ?? {}, signal, res);
         return;
       }
       await relayOpenAiInference(
@@ -156,6 +161,38 @@ export function createFreeAiRouter() {
   return router;
 }
 
+async function relayGeminiInference(
+  endpoint: string,
+  token: string,
+  headers: Record<string, string>,
+  requestBody: Record<string, unknown>,
+  signal: AbortSignal,
+  res: import('express').Response,
+) {
+  const payload = requestBody.payload as Record<string, unknown> | undefined;
+  if (requestBody.model !== GEMINI_PRIMARY_MODEL_ID || !payload || !Array.isArray(payload.contents)) {
+    res.status(400).json({ error: 'Invalid or unsupported Gemini request.' });
+    return;
+  }
+  // Only forward standard GenerateContent and client-executed function declarations.
+  const tools = Array.isArray(payload.tools) ? payload.tools.flatMap((tool) =>
+    Array.isArray(tool?.functionDeclarations) ? [{ functionDeclarations: tool.functionDeclarations }] : []) : [];
+  const config = payload.generationConfig as Record<string, unknown> | undefined;
+  const upstream = await fetch(`${endpoint}/models/${GEMINI_PRIMARY_MODEL_ID}:streamGenerateContent?alt=sse`, {
+    method: 'POST',
+    headers,
+    signal,
+    redirect: 'error',
+    body: JSON.stringify({
+      contents: payload.contents,
+      systemInstruction: payload.systemInstruction,
+      generationConfig: { thinkingConfig: config?.thinkingConfig },
+      ...(tools.length ? { tools } : {}),
+    }),
+  });
+  await relayUpstream(upstream, token, res);
+}
+
 async function relayOpenAiInference(
   provider: Exclude<CloudProvider, 'gemini'>,
   endpoint: string,
@@ -173,7 +210,7 @@ async function relayOpenAiInference(
   }
 
   const evidence = evidenceFor({ provider, modelId });
-  if (!evidence || !CURATED_CLOUD_MODELS.has(evidence.canonicalId)) {
+  if (!evidence || !isCuratedRoute({ provider, modelId }, {})) {
     res.status(403).json({ error: 'This provider route is outside the verified free shortlist.' });
     return;
   }
@@ -233,6 +270,10 @@ async function relayOpenAiInference(
     redirect: 'error',
     body: JSON.stringify(upstreamPayload),
   });
+  await relayUpstream(upstream, token, res);
+}
+
+async function relayUpstream(upstream: Response, token: string, res: import('express').Response) {
   for (const name of ['retry-after', 'x-ratelimit-remaining-requests']) {
     const value = upstream.headers.get(name);
     if (value) res.set(name, value);

@@ -1,4 +1,4 @@
-import { CURATED_CLOUD_MODELS, FREE_ROUTE_EVIDENCE } from '../../config/freeRouteEvidence';
+import { ACTIVE_MODEL_PROVIDERS, CURATED_CLOUD_MODELS, FREE_ROUTE_EVIDENCE } from '../../config/freeRouteEvidence';
 import { FREE_MODELS, getModelById, PROVIDER_INFO, normalizeModelId } from '../../config/models';
 import type {
   CloudProvider,
@@ -23,10 +23,10 @@ import {
   catalogRoute,
   classifyProviderFailure,
   cloudCredential,
-  CLOUD_PROVIDERS,
   currentVerifiedRoute,
   eligibleRoutes,
   evidenceFor,
+  isCuratedRoute,
   ProviderCatalogError,
   validateProviderKey,
 } from './freeRegistry';
@@ -186,6 +186,12 @@ export function getUnavailableCatalogModelsWithDetails(
 
       };
     }
+    if (model.provider === 'gemini' && keys.gemini && !keys.geminiFreeProjectConfirmed) {
+      return {
+        model, status: 'unverified_route', badge: 'Confirm free project',
+        detail: 'Confirm that this Gemini API key belongs to an AI Studio project with billing disabled.',
+      };
+    }
     const configured = hasConfiguredCloudKey(model.provider, keys);
     const val = providerValidation[model.provider];
     if (!configured) {
@@ -337,7 +343,7 @@ export async function dispatchStreamCompletion(req: StreamCompletionRequest): Pr
   const route = req.model.routes?.find((item) => item.provider === req.model.provider);
   const keys = req.credentials ?? { [req.model.provider]: req.apiKey };
   let current: Awaited<ReturnType<typeof currentVerifiedRoute>>;
-  if (route && CURATED_CLOUD_MODELS.has(req.model.id) && evidenceFor(route)?.canonicalId === req.model.id) {
+  if (route && isCuratedRoute(route, keys) && evidenceFor(route)?.canonicalId === req.model.id) {
     try {
       current = await currentVerifiedRoute(route, keys, req.fetchFn ?? fetch, req.signal);
     } catch (err) {
@@ -368,6 +374,7 @@ export async function dispatchStreamCompletion(req: StreamCompletionRequest): Pr
   await runTransport({
     ...req,
     manualOverride: false,
+    knowledgeSource: current.provider === 'gemini' && req.knowledgeSource === 'web' ? 'auto' : req.knowledgeSource,
     model: {
       ...req.model,
       routes: [current],
@@ -605,7 +612,8 @@ async function withProviderTimeout<T>(ms: number, task: (signal: AbortSignal) =>
 
 export async function validateAllConfiguredProviderKeys(
   keys: ProviderKeys,
-  fetchFn: typeof fetch = fetch
+  fetchFn: typeof fetch = fetch,
+  providers: readonly CloudProvider[] = ACTIVE_MODEL_PROVIDERS,
 ): Promise<{
   validation: Partial<Record<CloudProvider, ProviderValidationResult>>;
   catalogs: Array<{ provider: CloudProvider; result: Awaited<ReturnType<typeof validateProviderKey>> }>;
@@ -613,7 +621,7 @@ export async function validateAllConfiguredProviderKeys(
   const validation: Partial<Record<CloudProvider, ProviderValidationResult>> = {};
 
   const entries = await Promise.all(
-    CLOUD_PROVIDERS.map(async (provider) => ({
+    providers.map(async (provider) => ({
       provider,
       result: await withProviderTimeout(15_000, (signal) =>
         validateProviderKey(provider, keys, fetchFn, signal)
@@ -640,7 +648,7 @@ export async function syncLiveProviderModels(keys: ProviderKeys, fetchFn: typeof
     if (rows.length) syncedProviders.push(PROVIDER_INFO[provider].name);
     for (const row of rows) {
       const route = catalogRoute(provider, row);
-      if (!route) continue;
+      if (!route || !isCuratedRoute(route, keys)) continue;
       const evidence = evidenceFor(route);
       if (!evidence) continue;
       const canonical = evidence.canonicalId;
@@ -651,7 +659,7 @@ export async function syncLiveProviderModels(keys: ProviderKeys, fetchFn: typeof
       const model = models.get(canonical);
       if (model) model.routes?.push(checked);
       else models.set(canonical, {
-        id: canonical, provider, label,
+        id: canonical, provider, label, supportsThinkingLevel: provider === 'gemini' && checked.reasoning,
         description: 'Verified free cloud model', isFreeTier: true, contextWindow: checked.contextWindow, routes: [checked],
       });
     }
