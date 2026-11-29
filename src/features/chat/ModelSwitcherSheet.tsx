@@ -4,7 +4,6 @@ import { CODING_ROLE_METADATA, getShortModelName, normalizeModelId, PROVIDER_INF
 import {
   getAvailableModels,
   getUnavailableCatalogModelsWithDetails,
-  isModelManuallyOverridden,
   type UnavailableCatalogEntry,
 } from '../../services/llm/provider';
 import type {
@@ -26,10 +25,8 @@ interface ModelSwitcherSheetProps {
   dynamicModels: ModelConfig[];
   activeModelId: string;
   providerKeys: ProviderKeys;
-  manualModelOverrides?: string[];
   providerValidation?: Partial<Record<CloudProvider, ProviderValidationResult>>;
   modelFailures?: Record<string, { status: ProviderKeyStatus; badge: string; detail: string }>;
-  onToggleManualOverride?: (modelId: string) => void;
   onSelectModel: (modelId: string) => void;
   onRefresh: () => Promise<{ transient: boolean }>;
   codingRole?: CodingRole;
@@ -63,10 +60,8 @@ export function ModelSwitcherSheet({
   dynamicModels,
   activeModelId,
   providerKeys,
-  manualModelOverrides = [],
   providerValidation = {},
   modelFailures = {},
-  onToggleManualOverride,
   onSelectModel,
   onRefresh,
   codingRole,
@@ -78,7 +73,7 @@ export function ModelSwitcherSheet({
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshStatus, setRefreshStatus] = useState('');
-  const models = getAvailableModels(providerKeys, dynamicModels, manualModelOverrides, providerValidation);
+  const models = getAvailableModels(providerKeys, dynamicModels, [], providerValidation);
   const unavailable = getUnavailableCatalogModelsWithDetails(
     models,
     providerKeys,
@@ -194,7 +189,6 @@ export function ModelSwitcherSheet({
               {group.map((model) => {
                 const selected = model.id === selectedId;
                 const incompatible = Boolean(codingRole && !supportsCodingRole(model, codingRole));
-                const overridden = isModelManuallyOverridden(model.id, manualModelOverrides);
                 const otherProviders = [...new Set((model.routes ?? [])
                   .filter((route) => route.provider !== provider).map((route) => PROVIDER_INFO[route.provider].name))];
                 return (
@@ -219,11 +213,6 @@ export function ModelSwitcherSheet({
                       <span className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
                         <span className="flex flex-wrap items-center gap-1.5">
                           <span className="text-sm font-semibold text-slate-900 dark:text-white">{getShortModelName(model)}</span>
-                          {overridden && !model.routes?.length && (
-                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
-                              Manual override · may incur charges
-                            </span>
-                          )}
                         </span>
                         <span className="block text-xs tabular-nums text-slate-500 dark:text-slate-400">
                           {formatContextWindow(model.contextWindow)}
@@ -246,16 +235,6 @@ export function ModelSwitcherSheet({
                       </span>
                       {selected && <Check aria-hidden="true" style={{ color: 'var(--m3-primary)' }} className="mt-0.5 h-5 w-5 shrink-0" />}
                     </button>
-                    {overridden && onToggleManualOverride && (
-                      <button
-                        type="button"
-                        aria-label={`Disable manual override for ${getShortModelName(model)}`}
-                        onClick={() => onToggleManualOverride(model.id)}
-                        className="min-h-[44px] px-3 rounded-2xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                      >
-                        Disable
-                      </button>
-                    )}
                   </div>
                 );
               })}
@@ -263,15 +242,15 @@ export function ModelSwitcherSheet({
           );
         })}
         {!!visibleUnavailable.length && (search ? (
-          <section aria-label="Models needing attention or override">
-            <UnavailableModels entries={visibleUnavailable} onToggleOverride={onToggleManualOverride} />
+          <section aria-label="Unavailable shortlist models">
+            <UnavailableModels entries={visibleUnavailable} />
           </section>
         ) : (
           <details className="rounded-2xl border px-3.5 py-2.5" style={{ borderColor: 'var(--m3-outline)' }}>
             <summary className="cursor-pointer text-sm font-semibold">
-              Unavailable / Unverified Models ({visibleUnavailable.length})
+              Unavailable shortlist models ({visibleUnavailable.length})
             </summary>
-            <UnavailableModels entries={visibleUnavailable} onToggleOverride={onToggleManualOverride} />
+            <UnavailableModels entries={visibleUnavailable} />
           </details>
         ))}
       </div>
@@ -281,19 +260,15 @@ export function ModelSwitcherSheet({
 
 function UnavailableModels({
   entries,
-  onToggleOverride,
 }: {
   entries: UnavailableCatalogEntry[];
-  onToggleOverride?: (modelId: string) => void;
 }) {
   return (
     <div className="space-y-2.5 pt-2.5 text-xs text-slate-500 dark:text-slate-400">
       <p className="flex items-start gap-1.5">
         <ShieldAlert className="h-3.5 w-3.5 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
         <span>
-          {onToggleOverride
-            ? 'Manual override can send requests to a paid or unverified route.'
-            : 'These models remain unavailable until there is a verified free route or a manual override in the chat model picker.'}
+          Add a provider key or refresh the model list to check availability.
         </span>
       </p>
       <ul className="space-y-2">
@@ -320,20 +295,7 @@ function UnavailableModels({
                   {entry.detail}
                 </p>
               </div>
-              {entry.canOverride && onToggleOverride && (
-                <button
-                  type="button"
-                  data-testid={`override-model-${entry.model.id}`}
-                  onClick={() => onToggleOverride(entry.model.id)}
-                  style={{
-                    backgroundColor: 'var(--m3-primary-container)',
-                    color: 'var(--m3-on-primary-container)',
-                  }}
-                  className="min-h-[44px] px-3 rounded-xl text-xs font-semibold shrink-0 hover:opacity-90"
-                >
-                  Enable
-                </button>
-              )}
+
             </div>
           </li>
         ))}

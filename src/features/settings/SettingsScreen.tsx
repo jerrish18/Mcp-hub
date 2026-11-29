@@ -23,7 +23,6 @@ import { getShortModelName, PROVIDER_INFO } from '../../config/models';
 import {
   getAvailableModels,
   getUnavailableCatalogModelsWithDetails,
-  isModelManuallyOverridden,
   testModelConnection,
 } from '../../services/llm/provider';
 import { useHubStore } from '../../store/useHubStore';
@@ -31,7 +30,6 @@ import type {
   A2uiMode,
   CloudProvider,
   PixelAccentTheme,
-  ProviderId,
   ProviderKeys,
   ProviderKeyStatus,
   ToolPermissionPolicy,
@@ -41,7 +39,6 @@ import { resolveA2uiMode } from '../../utils/a2ui';
 import { triggerHaptic } from '../../utils/haptics';
 import { cardStaggerContainer, cardStaggerItem } from '../../utils/motion';
 import { safeErrorMessage } from '../../utils/redact';
-import { getProviderQuotaStatus } from '../../utils/quotaTracker';
 import { PIXEL_PALETTES } from '../../utils/theme';
 import { AppApiKeySection } from './AppApiKeySection';
 
@@ -68,12 +65,10 @@ export function SettingsScreen() {
     validatingKeys,
     modelFailures,
     dynamicModels,
-    pendingFreeModels,
     settings,
     passphraseVaultEnabled,
     setProviderKeys,
     validateProviderKeysNow,
-    toggleManualModelOverride,
     recordModelFailure,
     syncModels,
     addCustomModel,
@@ -90,8 +85,7 @@ export function SettingsScreen() {
     syncWorkspaceNow,
   } = useHubStore();
 
-  const manualOverrides = settings.manualModelOverrides ?? [];
-  const allModels = getAvailableModels(providerKeys, dynamicModels, manualOverrides);
+  const allModels = getAvailableModels(providerKeys, dynamicModels, [], providerValidation);
   const unavailableEntries = getUnavailableCatalogModelsWithDetails(
     allModels,
     providerKeys,
@@ -103,13 +97,8 @@ export function SettingsScreen() {
     typeof window !== 'undefined' && window.location?.protocol === 'https:';
 
   const [geminiKey, setGeminiKey] = useState(providerKeys.gemini ?? '');
-  const [groqKey, setGroqKey] = useState(providerKeys.groq ?? '');
-  const [openrouterKey, setOpenrouterKey] = useState(providerKeys.openrouter ?? '');
-  const [modelscopeToken, setModelscopeToken] = useState(providerKeys.modelscope ?? '');
-  const [amdKey, setAmdKey] = useState(providerKeys.amd ?? '');
-  const [nvidiaKey, setNvidiaKey] = useState(providerKeys.nvidia ?? '');
-  const [cloudflareToken, setCloudflareToken] = useState(providerKeys.cloudflare ?? '');
-  const [cloudflareAccount, setCloudflareAccount] = useState(providerKeys.cloudflareAccountId ?? '');
+  const [geminiFreeProjectConfirmed, setGeminiFreeProjectConfirmed] =
+    useState(providerKeys.geminiFreeProjectConfirmed === true);
   const [showKeys, setShowKeys] = useState(false);
   const [keysSavedNotice, setKeysSavedNotice] = useState(false);
 
@@ -123,7 +112,6 @@ export function SettingsScreen() {
     isTransientOrMissing?: boolean;
   } | null>(null);
 
-  const [customProvider, setCustomProvider] = useState<ProviderId>('openrouter');
   const [customSlug, setCustomSlug] = useState('');
   const [newVaultPassphrase, setNewVaultPassphrase] = useState('');
   const [vaultStatusMsg, setVaultStatusMsg] = useState('');
@@ -135,26 +123,15 @@ export function SettingsScreen() {
 
   useEffect(() => {
     setGeminiKey(providerKeys.gemini ?? '');
-    setGroqKey(providerKeys.groq ?? '');
-    setOpenrouterKey(providerKeys.openrouter ?? '');
-    setNvidiaKey(providerKeys.nvidia ?? '');
-    setModelscopeToken(providerKeys.modelscope ?? '');
-    setAmdKey(providerKeys.amd ?? '');
-    setCloudflareToken(providerKeys.cloudflare ?? '');
-    setCloudflareAccount(providerKeys.cloudflareAccountId ?? '');
+    setGeminiFreeProjectConfirmed(providerKeys.geminiFreeProjectConfirmed === true);
   }, [providerKeys]);
 
   const handleSaveKeys = async (e: React.FormEvent) => {
     e.preventDefault();
     const next: ProviderKeys = {
+      ...providerKeys,
       gemini: geminiKey.trim() || undefined,
-      groq: groqKey.trim() || undefined,
-      openrouter: openrouterKey.trim() || undefined,
-      nvidia: nvidiaKey.trim() || undefined,
-      modelscope: modelscopeToken.trim() || undefined,
-      amd: amdKey.trim() || undefined,
-      cloudflare: cloudflareToken.trim() || undefined,
-      cloudflareAccountId: cloudflareAccount.trim() || undefined,
+      geminiFreeProjectConfirmed: Boolean(geminiKey.trim() && geminiFreeProjectConfirmed),
     };
     await setProviderKeys(next);
     triggerHaptic(settings.hapticsEnabled, 'success');
@@ -173,7 +150,7 @@ export function SettingsScreen() {
         setSyncNotice(`Synced ${res.count} live models from ${res.providers.join(', ')} and verified provider keys.`);
         triggerHaptic(settings.hapticsEnabled, 'success');
       } else {
-        setSyncNotice('Keys verified. No zero-cost route matched automatically; use Manual Override below to enable models for valid keys.');
+        setSyncNotice('No shortlist model is available. Check your Gemini project confirmation or refresh Kilo.');
       }
     } catch (err) {
       setSyncNotice(safeErrorMessage(err));
@@ -186,8 +163,8 @@ export function SettingsScreen() {
     e.preventDefault();
     const slug = customSlug.trim();
     if (!slug) return;
-    addCustomModel(customProvider, slug);
-    setTestModelId(customProvider === 'local' && !slug.startsWith('local:') ? `local:${slug}` : slug);
+    addCustomModel('local', slug);
+    setTestModelId(!slug.startsWith('local:') ? `local:${slug}` : slug);
     setCustomSlug('');
     triggerHaptic(settings.hapticsEnabled, 'success');
   };
@@ -205,7 +182,6 @@ export function SettingsScreen() {
         modelId: targetId,
         keys: providerKeys,
         dynamicModels,
-        manualModelOverrides: manualOverrides,
         allowLocalTools: Boolean(settings.localModelToolsEnabled),
       });
       setTestResult({
@@ -559,7 +535,10 @@ export function SettingsScreen() {
                 id="key-gemini"
                 type={showKeys ? 'text' : 'password'}
                 value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
+                onChange={(e) => {
+                  setGeminiKey(e.target.value);
+                  setGeminiFreeProjectConfirmed(false);
+                }}
                 placeholder={PROVIDER_INFO.gemini.keyHint}
                 style={{
                   backgroundColor: 'var(--m3-surface)',
@@ -569,98 +548,15 @@ export function SettingsScreen() {
               />
             </div>
 
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <label htmlFor="key-groq" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Groq API Key
-                  </label>
-                  {renderProviderStatusBadge('groq')}
-                </div>
-                <a
-                  href={PROVIDER_INFO.groq.signupUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ color: 'var(--m3-primary)' }}
-                  className="text-xs hover:underline"
-                >
-                  Get free key
-                </a>
-              </div>
-              <input
-                id="key-groq"
-                type={showKeys ? 'text' : 'password'}
-                value={groqKey}
-                onChange={(e) => setGroqKey(e.target.value)}
-                placeholder={PROVIDER_INFO.groq.keyHint}
-                style={{
-                  backgroundColor: 'var(--m3-surface)',
-                  borderColor: 'var(--m3-outline)',
-                }}
-                className="w-full min-h-[44px] px-3.5 rounded-2xl border text-sm font-mono text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <label htmlFor="key-openrouter" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    OpenRouter API Key
-                  </label>
-                  {renderProviderStatusBadge('openrouter')}
-                </div>
-                <a
-                  href={PROVIDER_INFO.openrouter.signupUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ color: 'var(--m3-primary)' }}
-                  className="text-xs hover:underline"
-                >
-                  Get free key
-                </a>
-              </div>
-              <input
-                id="key-openrouter"
-                type={showKeys ? 'text' : 'password'}
-                value={openrouterKey}
-                onChange={(e) => setOpenrouterKey(e.target.value)}
-                placeholder={PROVIDER_INFO.openrouter.keyHint}
-                style={{
-                  backgroundColor: 'var(--m3-surface)',
-                  borderColor: 'var(--m3-outline)',
-                }}
-                className="w-full min-h-[44px] px-3.5 rounded-2xl border text-sm font-mono text-slate-900 dark:text-white"
-              />
-            </div>
+            <label className="flex min-h-[44px] items-center gap-2 text-sm">
+              <input type="checkbox" checked={geminiFreeProjectConfirmed} disabled={!geminiKey.trim()}
+                onChange={(event) => setGeminiFreeProjectConfirmed(event.target.checked)} />
+              This key is from an AI Studio project with billing disabled.
+            </label>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Check your project in AI Studio and disconnect this key before enabling billing. Kilo is available without a key.
+            </p>
           </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            {([
-              ['NVIDIA Build API key', nvidiaKey, setNvidiaKey, 'nvidia'],
-              ['ModelScope access token', modelscopeToken, setModelscopeToken, 'modelscope'],
-              ['AMD Token Factory key', amdKey, setAmdKey, 'amd'],
-              ['Cloudflare Workers AI token', cloudflareToken, setCloudflareToken, 'cloudflare'],
-              ['Cloudflare account ID', cloudflareAccount, setCloudflareAccount, null],
-            ] as const).map(([label, value, update, providerId]) => (
-              <label key={label} className="min-w-0 space-y-1.5 text-sm font-medium">
-                <span className="flex items-center gap-1.5 flex-wrap">
-                  <span>{label}</span>
-                  {providerId ? renderProviderStatusBadge(providerId) : null}
-                </span>
-                <input
-                  type={showKeys ? 'text' : 'password'}
-                  value={value}
-                  autoComplete="off"
-                  onChange={(event) => update(event.target.value)}
-                  style={{ backgroundColor: 'var(--m3-surface)', borderColor: 'var(--m3-outline)' }}
-                  className="w-full min-h-[44px] px-3.5 rounded-2xl border text-sm font-mono"
-                />
-              </label>
-            ))}
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Saving keys validates each provider directly via its /models endpoint. Models outside verified zero-cost routes can still be enabled individually via Manual Override in Models &amp; Connectivity or the Model Switcher.
-          </p>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -837,15 +733,6 @@ export function SettingsScreen() {
             </div>
           )}
 
-          {pendingFreeModels.length > 0 && (
-            <details className="rounded-2xl border border-slate-200 p-3 text-xs dark:border-slate-700">
-              <summary>{pendingFreeModels.length} discovered free routes awaiting live verification</summary>
-              <ul className="mt-2 max-h-48 space-y-1 overflow-auto break-all">
-                {pendingFreeModels.map((entry) => <li key={entry}>{entry}</li>)}
-              </ul>
-            </details>
-          )}
-
           <div className="flex flex-col sm:flex-row gap-2">
             <select
               aria-label="Select model to test"
@@ -901,91 +788,6 @@ export function SettingsScreen() {
             </div>
           )}
 
-          {/* Free-Tier Quota Meter */}
-          <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800 space-y-2.5" data-testid="free-tier-quota-meter">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Free-Tier Rate & Daily Quota Monitor
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Tracked locally on this device
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {(['gemini', 'groq', 'openrouter', 'nvidia', 'kilo'] as const).map((prov) => {
-                const status = getProviderQuotaStatus(prov);
-                if (!status) return null;
-                const rpmPct = Math.min(100, Math.round((status.rpmUsed / Math.max(1, status.rpmLimit)) * 100));
-                const rpdPct = Math.min(100, Math.round((status.rpdUsed / Math.max(1, status.rpdLimit)) * 100));
-                return (
-                  <div
-                    key={prov}
-                    style={{
-                      backgroundColor: 'var(--m3-surface)',
-                      borderColor: status.rateLimitedRecently
-                        ? '#f43f5e'
-                        : status.nearLimit
-                          ? '#f59e0b'
-                          : 'var(--m3-outline)',
-                    }}
-                    className="rounded-2xl border p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-white">
-                        {PROVIDER_INFO[prov].name}
-                      </span>
-                      {status.rateLimitedRecently ? (
-                        <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
-                          429 active
-                        </span>
-                      ) : status.nearLimit ? (
-                        <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
-                          Near limit
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
-                          Healthy
-                        </span>
-                      )}
-                    </div>
-                    <div className="space-y-1 text-[11px] tabular-nums">
-                      <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                        <span>RPM (60s)</span>
-                        <span>
-                          {status.rpmUsed}/{status.rpmLimit}
-                        </span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${
-                            status.rateLimitedRecently
-                              ? 'bg-rose-500'
-                              : status.nearLimit
-                                ? 'bg-amber-500'
-                                : 'bg-blue-500'
-                          }`}
-                          style={{ width: `${rpmPct}%` }}
-                        />
-                      </div>
-                      <div className="flex justify-between text-slate-500 dark:text-slate-400 pt-0.5">
-                        <span>Today (RPD)</span>
-                        <span>
-                          {status.rpdUsed}/{status.rpdLimit}
-                        </span>
-                      </div>
-                      <div className="h-1 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-emerald-500"
-                          style={{ width: `${rpdPct}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
           <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800 space-y-3">
             {isHttpsPage && (
               <div
@@ -1018,42 +820,20 @@ export function SettingsScreen() {
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              For a local model, select Local and enter an installed model name. Connects to <code className="font-mono">http://127.0.0.1:11434/v1</code> with no key or remote fallback. The local server must permit this app&apos;s origin.
+              For a local model, enter an installed model name. Connects to <code className="font-mono">http://127.0.0.1:11434/v1</code> with no key or remote fallback. The local server must permit this app&apos;s origin.
             </p>
           </div>
 
-          {/* Model Status & Manual Overrides */}
-          {(manualOverrides.length > 0 || unavailableEntries.length > 0) && (
+          {/* Shortlist availability */}
+          {unavailableEntries.length > 0 && (
             <details
               data-testid="settings-model-catalog-status"
               className="pt-2 border-t border-slate-200/60 dark:border-slate-800 text-xs"
             >
               <summary className="cursor-pointer font-semibold text-slate-800 dark:text-slate-200 py-1">
-                Model Catalog Status &amp; Manual Overrides ({manualOverrides.length} active, {unavailableEntries.length} needing attention)
+                Unavailable shortlist models ({unavailableEntries.length})
               </summary>
               <div className="mt-2.5 space-y-2.5">
-                {manualOverrides.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                      Manually Enabled Models
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {manualOverrides.map((overrideId) => (
-                        <button
-                          key={overrideId}
-                          type="button"
-                          onClick={() => toggleManualModelOverride(overrideId)}
-                          className="min-h-[38px] px-3 rounded-full border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs font-medium text-amber-900 dark:text-amber-200 inline-flex items-center gap-1.5"
-                        >
-                          <span className="font-mono">{overrideId}</span>
-                          <span className="underline">Disable</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {unavailableEntries.length > 0 && (
                   <ul className="space-y-2 max-h-72 overflow-auto pr-1">
                     {unavailableEntries.map((entry) => (
                       <li
@@ -1077,33 +857,14 @@ export function SettingsScreen() {
                             >
                               {entry.badge}
                             </span>
-                            {isModelManuallyOverridden(entry.model.id, manualOverrides) && (
-                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
-                                Overridden
-                              </span>
-                            )}
                           </div>
                           <p className="text-[11px] text-slate-600 dark:text-slate-400 [overflow-wrap:anywhere]">
                             {entry.detail}
                           </p>
                         </div>
-                        {entry.canOverride && (
-                          <button
-                            type="button"
-                            onClick={() => toggleManualModelOverride(entry.model.id)}
-                            style={{
-                              backgroundColor: 'var(--m3-primary-container)',
-                              color: 'var(--m3-on-primary-container)',
-                            }}
-                            className="min-h-[40px] px-3 rounded-xl text-xs font-semibold shrink-0"
-                          >
-                            {isModelManuallyOverridden(entry.model.id, manualOverrides) ? 'Disable' : 'Enable'}
-                          </button>
-                        )}
                       </li>
                     ))}
                   </ul>
-                )}
               </div>
             </details>
           )}
@@ -1111,26 +872,9 @@ export function SettingsScreen() {
           {/* Add Custom Model Slug */}
           <form onSubmit={handleAddCustomModel} className="pt-2 border-t border-slate-200/60 dark:border-slate-800 space-y-2">
             <div className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Add custom model slug
+              Add local model
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
-              <select
-                aria-label="Custom model provider"
-                value={customProvider}
-                onChange={(e) => setCustomProvider(e.target.value as ProviderId)}
-                style={{
-                  backgroundColor: 'var(--m3-surface)',
-                  borderColor: 'var(--m3-outline)',
-                }}
-                className="sm:w-36 min-h-[42px] px-3 rounded-2xl border text-xs text-slate-900 dark:text-white"
-              >
-                <option value="gemini">Gemini</option>
-                <option value="groq">Groq</option>
-                <option value="openrouter">OpenRouter</option>
-                <option value="nvidia">NVIDIA</option>
-                <option value="kilo">Kilo</option>
-                <option value="local">Local (loopback)</option>
-              </select>
               <input
                 type="text"
                 value={customSlug}

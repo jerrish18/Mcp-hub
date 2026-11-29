@@ -18,6 +18,7 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           knowledgeSource TEXT DEFAULT 'auto',
           studyInstructions TEXT DEFAULT '',
           messagesJson TEXT NOT NULL,
+          codingSessionJson TEXT,
           createdAt INTEGER NOT NULL,
           updatedAt INTEGER NOT NULL
         );
@@ -40,6 +41,9 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
       if (!colNames.has('studyInstructions')) {
         await db.execAsync("ALTER TABLE conversations ADD COLUMN studyInstructions TEXT DEFAULT ''");
       }
+      if (!colNames.has('codingSessionJson')) {
+        await db.execAsync('ALTER TABLE conversations ADD COLUMN codingSessionJson TEXT');
+      }
       return db;
     })();
   }
@@ -56,6 +60,7 @@ interface ConvRow {
   knowledgeSource?: string | null;
   studyInstructions?: string | null;
   messagesJson: string;
+  codingSessionJson: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -71,6 +76,7 @@ function mapRow(r: ConvRow): Conversation {
     knowledgeSource: (r.knowledgeSource as KnowledgeSourceMode) || 'auto',
     studyInstructions: r.studyInstructions ?? '',
     messages: JSON.parse(r.messagesJson),
+    codingSession: r.codingSessionJson ? JSON.parse(r.codingSessionJson) : undefined,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
@@ -89,8 +95,8 @@ export const sqliteHistoryDb = {
     const db = await getDb();
     await db.runAsync(
       `INSERT OR REPLACE INTO conversations
-       (id, title, agentId, modelId, effort, chatMode, knowledgeSource, studyInstructions, messagesJson, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, title, agentId, modelId, effort, chatMode, knowledgeSource, studyInstructions, messagesJson, codingSessionJson, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         conv.id,
         conv.title,
@@ -101,6 +107,7 @@ export const sqliteHistoryDb = {
         conv.knowledgeSource ?? 'auto',
         conv.studyInstructions ?? '',
         JSON.stringify(conv.messages),
+        conv.codingSession ? JSON.stringify(conv.codingSession) : null,
         conv.createdAt,
         conv.updatedAt,
       ]

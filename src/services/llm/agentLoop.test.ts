@@ -8,14 +8,20 @@ import {
   runAgentLoop as runLoop,
   truncateToolOutput,
 } from './agentLoop';
-import { getApiKeyForProvider, mergeModelCatalog, syncLiveProviderModels } from './provider';
+import { getApiKeyForProvider, syncLiveProviderModels } from './provider';
 import { getModelById } from '../../config/models';
+
+const transportModels = [
+  { ...getModelById('openai/gpt-oss-120b'), provider: 'groq' as const, supportsReasoningEffort: true },
+  { ...getModelById('gemini-4-hydrogen'), provider: 'gemini' as const, supportsThinkingLevel: true },
+  getModelById('qwen/qwen3.7-plus:free'),
+];
 
 const runAgentLoop = (params: Parameters<typeof runLoop>[0]) => runLoop({
   ...params,
   routeFixture: (id, keys, dynamicModels) => {
-    const primary = getModelById(id, dynamicModels);
-    return [primary, ...mergeModelCatalog(dynamicModels).filter((model) => model.id !== primary.id && model.provider !== primary.provider
+    const primary = getModelById(id, [...(dynamicModels ?? []), ...transportModels]);
+    return [primary, ...transportModels.filter((model) => model.id !== primary.id && model.provider !== primary.provider
       && model.provider !== 'local' && model.provider !== 'demo' && getApiKeyForProvider(model.provider, keys))];
   },
 });
@@ -308,7 +314,7 @@ test('extractReadableApiError unwraps nested JSON API error payloads cleanly', (
   assert.equal(extractReadableApiError(raw), 'Qwen3 235B A22B was deprecated on Oct 9, 2026.');
 });
 
-test('syncLiveProviderModels reports zero-price candidates and excludes routes without live verification', async () => {
+test('syncLiveProviderModels excludes zero-price candidates without live verification', async () => {
   const mockFetch = (async (input: string | URL | Request) => {
     const url = String(input);
     if (url.includes('openrouter.ai/api/v1/models')) {
@@ -339,9 +345,8 @@ test('syncLiveProviderModels reports zero-price candidates and excludes routes w
     { openrouter: 'sk-or-v1-test' },
     mockFetch
   );
-  assert.deepEqual(synced.syncedProviders, ['OpenRouter']);
+  assert.deepEqual(synced.syncedProviders, []);
   assert.deepEqual(synced.models, []);
-  assert.deepEqual(synced.pending, ['OpenRouter · qwen/qwen3.7-plus:free']);
 });
 
 test('buildAgentToolCatalog deduplicates long qualified tool names exceeding 64 chars', () => {

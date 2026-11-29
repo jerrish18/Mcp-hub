@@ -6,9 +6,8 @@ export interface ProviderQuotaLimit {
 }
 
 export const FREE_TIER_QUOTA_LIMITS: Partial<Record<Exclude<ProviderId, 'demo' | 'local'>, ProviderQuotaLimit>> = {
-  gemini: { rpmLimit: 15, rpdLimit: 1500 },
   groq: { rpmLimit: 30, rpdLimit: 1000 },
-  openrouter: { rpmLimit: 20, rpdLimit: 200 },
+  openrouter: { rpmLimit: 20, rpdLimit: 50 },
 };
 
 interface QuotaState {

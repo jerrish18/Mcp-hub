@@ -603,6 +603,7 @@ export interface Conversation {
 
 export interface ProviderKeys {
   gemini?: string;
+  geminiFreeProjectConfirmed?: boolean;
   groq?: string;
   openrouter?: string;
   cloudflare?: string;

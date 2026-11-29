@@ -32,7 +32,6 @@ test('the selector includes one canonical model and hides rediscovered unknown c
   const mockFetch: typeof fetch = async () => Response.json({ data: [beam, { ...beam, id: 'unknown/free' }] });
   const discovered = await syncLiveProviderModels({}, mockFetch);
   assert.deepEqual(discovered.models.map((model) => model.id), ['reflection/beam']);
-  assert.deepEqual(discovered.pending, ['Kilo Gateway · unknown/free']);
   assert.deepEqual(getAvailableModels({}, discovered.models).filter((model) => model.routes?.length).map((model) => model.id), ['reflection/beam']);
   assert.equal(normalizeModelId('openai/gpt-oss-120b:free'), normalizeModelId('@cf/openai/gpt-oss-120b'));
   assert.notEqual(normalizeModelId('llama-3.3-70b-versatile'), normalizeModelId('openai/gpt-oss-120b'));
@@ -54,37 +53,39 @@ test('a route that became paid makes no inference request even if saved discover
   assert.deepEqual(methods, ['GET']);
 });
 
-test('two live-verified providers list one canonical model and fall back before output', async () => {
-  const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
-  const keys = { openrouter: 'fixture' };
-  const row = { ...beam, id: `${modelId}:free` };
+const geminiId = 'gemini-4-hydrogen';
+const geminiRow = {
+  name: `models/${geminiId}`,
+  supportedGenerationMethods: ['generateContent'],
+  inputTokenLimit: 1_048_576,
+};
+const geminiKeys = { gemini: 'fixture', geminiFreeProjectConfirmed: true };
+
+test('only Gemini and Kilo refresh and Gemini is preferred after explicit free project confirmation', async () => {
+  const seen: string[] = [];
   const transitions: string[] = [];
   const fetchFn: typeof fetch = async (url, init) => {
-    if (!init?.method || init.method === 'GET') return Response.json({ data: [row] });
-    if (String(url).includes('kilo.ai')) return new Response('', { status: 429, headers: { 'Retry-After': '1' } });
-    const body = JSON.parse(String(init.body ?? '{}'));
-    assert.equal(body.model, row.id);
-    assert.equal(body.provider.max_price.prompt, 0);
-    assert.equal(body.provider.max_price.completion, 0);
-    return new Response(stream);
+    const host = new URL(String(url)).hostname;
+    seen.push(host);
+    const gemini = host.includes('googleapis.com');
+    if (init?.method !== 'POST') return Response.json(gemini ? { models: [geminiRow] } : { data: [beam] });
+    return gemini ? new Response('', { status: 429, headers: { 'Retry-After': '0' } }) : new Response(stream);
   };
+  const unconfirmed = await syncLiveProviderModels({ gemini: 'fixture' }, fetchFn);
+  assert.deepEqual(unconfirmed.models.map((model) => model.id), ['reflection/beam']);
+  const keys = { ...geminiKeys, openrouter: 'saved', groq: 'saved', modelscope: 'saved' };
   const { models } = await syncLiveProviderModels(keys, fetchFn);
-  const options = getAvailableModels(keys, models).filter((model) => model.routes?.length);
-  assert.deepEqual(options.map((model) => model.id), [modelId]);
-  assert.deepEqual(options[0].routes?.map((route) => route.provider).sort(), ['kilo', 'openrouter']);
+  assert.deepEqual(models.map((model) => model.id).sort(), [geminiId, 'reflection/beam']);
+  assert.deepEqual([...new Set(seen)].sort(), ['ai-gateway.kilo.ai', 'generativelanguage.googleapis.com']);
+  assert.ok(!getAvailableModels({ gemini: 'fixture' }, models).some((model) => model.id === geminiId));
+
   const result = await streamWithRateLimitFallback({
-    primaryModelId: modelId, keys, dynamicModels: models, systemPrompt: '', effort: 'low', messages: [], tools: [],
-    fetchFn,
-    onEvent: () => {},
-    onModelFallback: (from, to) => {
-      assert.equal(from.id, modelId);
-      assert.equal(to.id, modelId);
-      transitions.push(`${from.provider} → ${to.provider}`);
-    },
+    primaryModelId: 'cloud-auto', keys, dynamicModels: models, systemPrompt: '', effort: 'low',
+    messages: [], tools: [], fetchFn, onEvent: () => {},
+    onModelFallback: (from, to) => transitions.push(`${from.provider} → ${to.provider}`),
   });
-  assert.equal(result.usedModel.id, modelId);
-  assert.equal(result.usedModel.provider, 'openrouter');
-  assert.deepEqual(transitions, ['kilo → openrouter']);
+  assert.equal(result.usedModel.provider, 'kilo');
+  assert.deepEqual(transitions, ['gemini → kilo']);
 });
 
 test('fallback preserves partial source after a cloud stream disconnects', async () => {
@@ -130,30 +131,69 @@ test('AMD rejects a listed route when its model details conflict with a public f
 });
 
 test('catalog refresh keeps previously checked routes only for temporary failures and unchanged keys', async () => {
-  const keys = { openrouter: 'fixture' };
-  const row = { ...beam, id: 'nvidia/nemotron-3-ultra-550b-a55b:free' };
-  const previous = await syncLiveProviderModels(keys, async () => Response.json({ data: [row] }));
-  const refresh = await syncLiveProviderModels(keys, async (url) =>
-    String(url).includes('kilo.ai') ? new Response('', { status: 429 })
-      : Response.json({ data: [row] }));
-  assert.deepEqual(refresh.transientProviders, ['kilo']);
+  const keys = geminiKeys;
+  const catalog: typeof fetch = async (url) => Response.json(String(url).includes('googleapis.com')
+    ? { models: [geminiRow] } : { data: [beam] });
+  const previous = await syncLiveProviderModels(keys, catalog);
+  const refresh = await syncLiveProviderModels(keys, async (url, init) =>
+    String(url).includes('googleapis.com') ? new Response('', { status: 429 }) : catalog(url, init));
+  assert.deepEqual(refresh.transientProviders, ['gemini']);
   const merged = retainTransientCatalogRoutes(refresh.models, previous.models, refresh.transientProviders, keys);
-  assert.deepEqual(merged[0].routes?.map((route) => route.provider).sort(), ['kilo', 'openrouter']);
-  const available = getAvailableModels({}, merged).find((model) => model.id === merged[0].id);
-  assert.equal(available?.provider, 'kilo');
-  assert.deepEqual(available?.routes?.map((route) => route.provider), ['kilo']);
+  assert.deepEqual(merged.map((model) => model.id).sort(), [geminiId, 'reflection/beam']);
+  assert.ok(!getAvailableModels({}, merged).some((model) => model.id === geminiId));
 
   const denied = await syncLiveProviderModels(keys, async () => new Response('', { status: 403 }));
   assert.deepEqual(retainTransientCatalogRoutes(denied.models, previous.models, denied.transientProviders, keys), []);
-  const changed = preserveCatalogForSameCredentials(previous.models, keys, { openrouter: 'replacement' });
-  assert.deepEqual(changed[0].routes?.map((route) => route.provider), ['kilo']);
+  const changed = preserveCatalogForSameCredentials(previous.models, keys, { ...keys, gemini: 'replacement' });
+  assert.deepEqual(changed.map((model) => model.id), ['reflection/beam']);
 });
 
-test('older model names remain discoverable without enabling an unverified route', () => {
+test('unavailable list only includes shortlisted models', () => {
   const available = getAvailableModels({ gemini: 'saved', groq: 'saved' });
   const older = getUnavailableCatalogModels(available);
-  assert.ok(older.some((model) => model.id === 'openai/gpt-oss-120b'));
-  assert.ok(older.some((model) => model.id === 'qwen/qwen3.7-plus:free'));
+  assert.equal(older.length, 3);
+  assert.ok(older.some((model) => model.id === geminiId));
   assert.ok(!older.some((model) => model.id === 'openrouter/free'));
-  assert.ok(!available.some((model) => model.id === 'openai/gpt-oss-120b'));
+});
+
+test('automatic routing drops a failed reasoning-only attempt and delivers the replacement answer', async () => {
+  const keys = geminiKeys;
+  const requests: string[] = [];
+  const output: string[] = [];
+  const fetchFn: typeof fetch = async (url, init) => {
+    const gemini = String(url).includes('googleapis.com');
+    if (init?.method !== 'POST') return Response.json(gemini ? { models: [geminiRow] } : { data: [beam] });
+    requests.push(gemini ? geminiId : beam.id);
+    return new Response(gemini
+      ? 'data: {"candidates":[{"content":{"parts":[{"text":"unfinished reasoning","thought":true}]},"finishReason":"STOP"}]}\n\n'
+      : stream);
+  };
+  const { models } = await syncLiveProviderModels(keys, fetchFn);
+  const result = await streamWithRateLimitFallback({
+    primaryModelId: 'cloud-auto', keys, dynamicModels: models, systemPrompt: '',
+    effort: 'low', messages: [], tools: [], fetchFn,
+    onEvent: (event) => output.push('delta' in event ? event.delta : event.type),
+  });
+  assert.deepEqual(requests, [geminiId, beam.id]);
+  assert.deepEqual(output, ['ok', 'done']);
+  assert.equal(result.usedModel.id, 'reflection/beam');
+});
+
+test('a provider finish frame completes a stream even when the connection stays open', { timeout: 1_000 }, async () => {
+  const { models } = await syncLiveProviderModels({}, async () => Response.json({ data: [beam] }));
+  let closed = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"finished"},"finish_reason":"stop"}]}\n\n'));
+    },
+    cancel() { closed = true; },
+  });
+  const events: string[] = [];
+  await streamWithRateLimitFallback({
+    primaryModelId: 'reflection/beam', keys: {}, dynamicModels: models, systemPrompt: '', effort: 'low', messages: [], tools: [],
+    fetchFn: async (_url, init) => init?.method === 'POST' ? new Response(body) : Response.json({ data: [beam] }),
+    onEvent: (event) => events.push('delta' in event ? event.delta : event.type),
+  });
+  assert.equal(closed, true);
+  assert.deepEqual(events, ['finished', 'done']);
 });

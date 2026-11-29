@@ -1,5 +1,5 @@
-import { FREE_ROUTE_EVIDENCE } from '../../config/freeRouteEvidence.ts';
-import { normalizeModelId, PROVIDER_INFO } from '../../config/models.ts';
+import { CURATED_CLOUD_MODELS, FREE_ROUTE_EVIDENCE, GEMINI_PRIMARY_MODEL_ID, isActiveModelProvider } from '../../config/freeRouteEvidence.ts';
+import { PROVIDER_INFO } from '../../config/models.ts';
 import type {
   CloudProvider,
   ModelConfig,
@@ -385,7 +385,15 @@ export function catalogRoute(provider: CloudProvider, row: CatalogRow, now = Dat
   if (provider === 'modelscope' && (!scope || row.owned_by !== 'system' || (row.pricing && !zeroPrice(row.pricing)))) return;
   const amd = provider === 'amd' && AMD_MODELS.has(row.id);
   if (provider === 'amd' && (!amd || row.amdFreeVerified !== true || (row.pricing && !zeroPrice(row.pricing)))) return;
-  if (provider === 'gemini' || provider === 'groq' || provider === 'cloudflare') return;
+  if (provider === 'gemini') {
+    if (row.id !== GEMINI_PRIMARY_MODEL_ID || !row.supportedGenerationMethods?.includes('generateContent')) return;
+    return {
+      provider, modelId: row.id, contextWindow: row.inputTokenLimit ?? 1_048_576,
+      tools: true, images: true, reasoning: true, checkedAt: now,
+      expiresAt: Math.min(expiry, now + CATALOG_TTL),
+    };
+  }
+  if (provider === 'groq' || provider === 'cloudflare') return;
   return {
     provider, modelId: row.id,
     contextWindow: row.context_length ?? row.context_window ?? scope?.contextWindow ?? (nim ? 1_000_000 : 128_000),
@@ -404,7 +412,7 @@ export function evidenceFor(route: Pick<ModelRoute, 'provider' | 'modelId'>) {
 
 export async function currentVerifiedRoute(route: ModelRoute, keys: ProviderKeys, fetcher: typeof fetch, signal?: AbortSignal) {
   const evidence = evidenceFor(route);
-  if (!evidence) return;
+  if (!evidence || !isCuratedRoute(route, keys)) return;
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once: true });
@@ -424,19 +432,14 @@ export async function currentVerifiedRoute(route: ModelRoute, keys: ProviderKeys
     reasoning: current.reasoning && evidence.reasoning };
 }
 
-export function canonicalIdFor(provider: CloudProvider, modelId: string): string | undefined {
-  const evidence = evidenceFor({ provider, modelId });
-  if (evidence) return evidence.canonicalId;
-  const mapped = normalizeModelId(modelId);
-  if (mapped !== modelId) return mapped;
-  // Public candidates with unknown identity stay as provider-specific proposals until reviewed.
-  return undefined;
+export function isCuratedRoute(route: Pick<ModelRoute, 'provider' | 'modelId'>, keys: ProviderKeys): boolean {
+  if (!isActiveModelProvider(route.provider)) return false;
+  const evidence = evidenceFor(route);
+  if (!evidence || !CURATED_CLOUD_MODELS.has(evidence.canonicalId)) return false;
+  return route.provider === 'kilo' || (keys.geminiFreeProjectConfirmed === true && Boolean(cloudCredential('gemini', keys)));
 }
 
 export function eligibleRoutes(model: ModelConfig, keys: ProviderKeys, now = Date.now()): ModelRoute[] {
-  return (model.routes ?? []).filter((route) => {
-    const evidence = evidenceFor(route);
-    return evidence?.canonicalId === model.id && route.expiresAt > now
-      && (route.provider === 'kilo' || Boolean(cloudCredential(route.provider, keys)));
-  });
+  return (model.routes ?? []).filter((route) =>
+    route.expiresAt > now && evidenceFor(route)?.canonicalId === model.id && isCuratedRoute(route, keys));
 }

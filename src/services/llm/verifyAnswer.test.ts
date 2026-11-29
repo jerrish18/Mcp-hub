@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FREE_MODELS } from '../../config/models';
+import { getModelById } from '../../config/models';
 import type { ChatMessage, ModelConfig } from '../../types';
 import { buildVerificationInput, eligibleReviewModels, verifyAnswer } from './verifyAnswer';
 
-const model = FREE_MODELS.find((entry) => entry.provider === 'groq')!;
-const keys = { groq: 'gsk_fixture_private_provider_value' };
+const model: ModelConfig = { ...getModelById('nvidia/nemotron-3-ultra-550b-a55b'), provider: 'nvidia', isFreeTier: true };
+const keys = { nvidia: 'gsk_fixture_private_provider_value' };
 const same: ModelConfig = { ...model };
 const answer: ChatMessage = {
-  id: 'reply', role: 'assistant', content: 'An answer. ' + keys.groq, createdAt: 1,
+  id: 'reply', role: 'assistant', content: 'An answer. ' + keys.nvidia, createdAt: 1,
   toolCalls: [{
     id: 'tool', serverId: 's', serverName: 'Reports', toolName: 'read', arguments: { ignored: 'never-sent' },
     status: 'error', isReadOnly: true, startedAt: 1, result: '{"api_key":"hidden secret","total":4}',

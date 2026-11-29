@@ -4,7 +4,7 @@ export interface FreeRouteEvidence {
   provider: CloudProvider;
   modelId: string;
   canonicalId: string;
-  testedAt: string;
+  testedAt?: string;
   codingScore: number;
   images: boolean;
   tools: boolean;
@@ -12,8 +12,20 @@ export interface FreeRouteEvidence {
   results: string;
 }
 
-// Add an entry only after the live verification suite passes. These public records contain no credentials.
+export const GEMINI_PRIMARY_MODEL_ID = 'gemini-4-hydrogen';
+export const ACTIVE_MODEL_PROVIDERS = ['gemini', 'kilo'] as const;
+
+export function isActiveModelProvider(provider: CloudProvider): boolean {
+  return provider === 'gemini' || provider === 'kilo';
+}
+
+// Route capabilities come from recorded live checks or official model documentation.
 export const FREE_ROUTE_EVIDENCE: readonly FreeRouteEvidence[] = [
+  {
+    provider: 'gemini', modelId: GEMINI_PRIMARY_MODEL_ID, canonicalId: GEMINI_PRIMARY_MODEL_ID,
+    codingScore: 1, images: true, tools: true, reasoning: true,
+    results: 'Google documents free-tier GenerateContent and native function calling. Live account verification is pending.',
+  },
   {
     provider: 'kilo', modelId: 'reflection/beam-free', canonicalId: 'reflection/beam',
     testedAt: '2026-11-26T03:17:24.555Z', codingScore: 1,
@@ -99,3 +111,10 @@ export const FREE_ROUTE_EVIDENCE: readonly FreeRouteEvidence[] = [
     results: 'Passed streaming, TypeScript, reasoning output, tool round trip and image input on ModelScope free inference.',
   },
 ];
+
+// Ordered by preference for automatic routing. Provider catalogs only refresh these models' routes.
+export const CURATED_CLOUD_MODELS: ReadonlyMap<string, string> = new Map([
+  [GEMINI_PRIMARY_MODEL_ID, 'Gemini 4 Hydrogen'],
+  ['nvidia/nemotron-3-ultra-550b-a55b', 'Nemotron 3 Ultra'],
+  ['reflection/beam', 'Reflection Beam'],
+]);

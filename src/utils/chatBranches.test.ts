@@ -35,9 +35,10 @@ test('edit and regenerate share the prefix and replay the correct user turn', ()
 });
 
 test('regeneration excludes the source answer model from rate-limit fallbacks', async () => {
-  const { FREE_MODELS } = await import('../config/models');
+  const { getModelById } = await import('../config/models');
   const { streamWithRateLimitFallback } = await import('../services/llm/provider');
-  const [chosen, original] = FREE_MODELS.filter((model) => model.provider === 'groq');
+  const [chosen, original] = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b']
+    .map((id) => ({ ...getModelById(id), provider: 'groq' as const }));
   const attempted: string[] = [];
   await assert.rejects(streamWithRateLimitFallback({
     primaryModelId: chosen.id, excludeFallbackModelId: original.id,

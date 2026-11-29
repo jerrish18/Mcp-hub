@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { DEFAULT_MODEL_ID, getModelById, normalizeModelId } from '../config/models';
+import { DEFAULT_MODEL_ID, getModelById, getSelectableModelId, normalizeModelId } from '../config/models';
 import { logoutCurrentAccount, type AuthUser } from '../services/auth/appAuth';
 import {
   buildAgentToolCatalog,
@@ -19,7 +19,6 @@ import {
   getApiKeyForProvider,
   getAvailableModels,
   hasConfiguredCloudKey,
-  isModelManuallyOverridden,
   syncLiveProviderModels,
   preserveCatalogForSameCredentials,
   retainTransientCatalogRoutes,
@@ -167,7 +166,7 @@ function mergeBuiltInAgents(saved: AgentProfile[]): AgentProfile[] {
     const builtInMatch = BUILT_IN_AGENTS.find((b) => b.id === a.id);
     return {
       ...a,
-      defaultModelId: normalizeModelId(a.defaultModelId),
+      defaultModelId: getSelectableModelId(a.defaultModelId),
       defaultChatMode: a.defaultChatMode ?? builtInMatch?.defaultChatMode ?? 'professional',
       studyInstructions: a.studyInstructions ?? builtInMatch?.studyInstructions ?? '',
       allowedToolNames: a.allowedToolNames ?? null,
@@ -179,7 +178,7 @@ function mergeBuiltInAgents(saved: AgentProfile[]): AgentProfile[] {
 }
 
 function migrateConversation(c: Conversation): Conversation {
-  const nextId = normalizeModelId(c.modelId);
+  const nextId = getSelectableModelId(c.modelId);
   return {
     ...c,
     modelId: nextId,
@@ -315,7 +314,7 @@ function createNewConversation(agent: AgentProfile, modelIdOverride?: string): C
     id: `conv_${now}_${Math.random().toString(36).slice(2, 7)}`,
     title: 'New Chat',
     agentId: agent.id,
-    modelId: modelIdOverride ?? agent.defaultModelId ?? DEFAULT_MODEL_ID,
+    modelId: getSelectableModelId(modelIdOverride ?? agent.defaultModelId ?? DEFAULT_MODEL_ID),
     effort: agent.defaultEffort,
     chatMode,
     knowledgeSource: 'auto',
@@ -391,9 +390,7 @@ export interface HubState {
   providerValidation: Partial<Record<CloudProvider, ProviderValidationResult>>;
   validatingKeys: boolean;
   modelFailures: Record<string, { status: ProviderKeyStatus; badge: string; detail: string }>;
-  pendingFreeModels: string[];
   validateProviderKeysNow: () => Promise<Partial<Record<CloudProvider, ProviderValidationResult>>>;
-  toggleManualModelOverride: (modelId: string) => void;
   recordModelFailure: (modelId: string, err: unknown) => void;
   syncModels: () => Promise<{ count: number; providers: string[]; transient: boolean }>;
   addCustomModel: (provider: ProviderId, modelId: string, label?: string) => void;
@@ -769,7 +766,6 @@ export const useHubStore = create<HubState>((set, get) => {
     providerValidation: {},
     validatingKeys: false,
     modelFailures: {},
-    pendingFreeModels: [],
     dynamicModels: initialMeta.dynamicModels,
     dismissedDefaultServerIds: initialMeta.dismissedDefaultServerIds,
     savedPrompts: initialMeta.savedPrompts ?? DEFAULT_SAVED_PROMPTS,
@@ -1028,7 +1024,6 @@ export const useHubStore = create<HubState>((set, get) => {
       await saveProviderKeys(keys);
       set((state) => ({
         providerKeys: keys,
-        pendingFreeModels: [],
         providerValidation: {},
         modelFailures: {},
         dynamicModels: preserveCatalogForSameCredentials(state.dynamicModels, state.providerKeys, keys),
@@ -1040,25 +1035,6 @@ export const useHubStore = create<HubState>((set, get) => {
       if (get().vaultLocked) return {};
       await get().syncModels();
       return get().providerValidation;
-    },
-
-    toggleManualModelOverride: (modelId) => {
-      const normalized = normalizeModelId(modelId);
-      set((s) => {
-        const current = s.settings.manualModelOverrides ?? [];
-        const exists = current.some((id) => id === modelId || normalizeModelId(id) === normalized);
-        const next = exists
-          ? current.filter((id) => id !== modelId && normalizeModelId(id) !== normalized)
-          : [...current, normalized];
-        const nextFailures = { ...s.modelFailures };
-        delete nextFailures[modelId];
-        delete nextFailures[normalized];
-        return {
-          settings: { ...s.settings, manualModelOverrides: next },
-          modelFailures: nextFailures,
-        };
-      });
-      persist();
     },
 
     recordModelFailure: (modelId, err) => {
@@ -1085,20 +1061,12 @@ export const useHubStore = create<HubState>((set, get) => {
       if (catalogRefresh && catalogRefresh.keys === keys && catalogRefresh.scope === scope) return catalogRefresh.promise;
       set({ validatingKeys: true });
       const promise = syncLiveProviderModels(keys).then((snapshot) => {
-        const { models, pending, syncedProviders, transientProviders, validation, discoveredModels } = snapshot;
+        const { models, syncedProviders, transientProviders, validation } = snapshot;
         if (get().providerKeys === keys && activeScope() === scope && !get().vaultLocked) {
           const previous = get().dynamicModels;
           const verified = retainTransientCatalogRoutes(models, previous, transientProviders, keys);
-          const inventory = new Map(discoveredModels.map((model) => [normalizeModelId(model.id), model]));
-          for (const model of previous) {
-            if (model.description === 'Custom user model' ||
-                transientProviders.some((provider) => provider === model.provider)) {
-              const id = normalizeModelId(model.id);
-              if (!inventory.has(id)) inventory.set(id, { ...model, routes: undefined });
-            }
-          }
-          for (const model of verified) inventory.set(normalizeModelId(model.id), model);
-          set({ dynamicModels: [...inventory.values()], pendingFreeModels: pending, providerValidation: validation });
+          const localModels = previous.filter((model) => model.provider === 'local');
+          set({ dynamicModels: [...verified, ...localModels], providerValidation: validation });
           persist();
         }
         return { count: models.length, providers: syncedProviders, transient: transientProviders.length > 0 };
@@ -1114,17 +1082,15 @@ export const useHubStore = create<HubState>((set, get) => {
 
     addCustomModel: (provider, modelId, label) => {
       const raw = modelId.trim();
-      if (!raw) return;
-      const trimmed = provider === 'local' && !raw.startsWith('local:') ? `local:${raw}` : raw;
+      if (!raw || provider !== 'local') return;
+      const trimmed = raw.startsWith('local:') ? raw : `local:${raw}`;
       const custom: ModelConfig = {
         id: trimmed,
         provider,
         label: label?.trim() || `${trimmed} (Custom)`,
         description: 'Custom user model',
         contextWindow: 128_000,
-        supportsThinkingLevel: provider === 'gemini',
-        supportsReasoningEffort: provider !== 'gemini' && provider !== 'local',
-        isFreeTier: provider === 'local',
+        isFreeTier: true,
       };
       set((s) => ({
         dynamicModels: s.dynamicModels.some((m) => m.id === trimmed && m.routes?.length)
@@ -1414,9 +1380,6 @@ export const useHubStore = create<HubState>((set, get) => {
         state.agents.find((a) => a.id === agentId) ??
         state.agents[0] ??
         BUILT_IN_AGENTS[0];
-      const hasAnyRealKey = Boolean(
-        state.providerKeys.gemini || state.providerKeys.groq || state.providerKeys.openrouter
-      );
       const available = getAvailableModels(
         state.providerKeys,
         state.dynamicModels,
@@ -1424,7 +1387,7 @@ export const useHubStore = create<HubState>((set, get) => {
       );
       const preferred = available.find((model) => model.id === normalizeModelId(agent.defaultModelId));
       const chosenModel = modelId ?? (agent.defaultChatMode === 'coding' ? 'cloud-auto'
-        : preferred?.id ?? (hasAnyRealKey || available.some((model) => model.routes?.length) ? 'cloud-auto' : 'demo-sandbox'));
+        : preferred?.id ?? DEFAULT_MODEL_ID);
       const conv = createNewConversation(agent, chosenModel);
       set((s) => ({
         conversations: [conv, ...s.conversations],
@@ -1901,7 +1864,6 @@ export const useHubStore = create<HubState>((set, get) => {
           model: chosenModel,
           apiKey,
           credentials: state.providerKeys,
-          manualOverride: isModelManuallyOverridden(chosenModel.id, state.settings.manualModelOverrides ?? []),
           allowLocalTools: Boolean(state.settings.localModelToolsEnabled),
           systemPrompt:
             'You are an independent technical reviewer verifying another assistant response. Respond ONLY with:\nLine 1: one word VERIFIED, CAUTION, or ISSUES\nLines 2-4: concise bullet points checking factual accuracy, code/tool safety, and completeness (<= 90 words total).',
@@ -2279,7 +2241,7 @@ export const useHubStore = create<HubState>((set, get) => {
         citations: [],
         chatMode,
         knowledgeSource,
-        modelId: conv.modelId,
+        modelId: getSelectableModelId(conv.modelId),
         agentId: agent.id,
         effort: conv.effort,
         createdAt: Date.now(),
@@ -2504,7 +2466,7 @@ export const useHubStore = create<HubState>((set, get) => {
             attachments,
             session: initialSession,
             orchestration,
-            activeModelId: conv.modelId,
+            activeModelId: getSelectableModelId(conv.modelId),
             effort: conv.effort,
             agent,
             project: activeProject,
@@ -2554,7 +2516,7 @@ export const useHubStore = create<HubState>((set, get) => {
             plan: planResult.plan,
             session: planResult.session,
             orchestration,
-            activeModelId: conv.modelId,
+            activeModelId: getSelectableModelId(conv.modelId),
             effort: conv.effort,
             agent,
             project: activeProject,
@@ -2605,7 +2567,7 @@ export const useHubStore = create<HubState>((set, get) => {
 
         const result = await runAgentLoop({
           agent,
-          modelId: conv.modelId,
+          modelId: getSelectableModelId(conv.modelId),
           effort: conv.effort,
           chatMode,
           studyInstructions,
@@ -2840,7 +2802,7 @@ export const useHubStore = create<HubState>((set, get) => {
           plan: targetMsg.codingPlan,
           session: initialSession,
           orchestration,
-          activeModelId: conv.modelId,
+          activeModelId: getSelectableModelId(conv.modelId),
           effort: conv.effort,
           agent,
           project: activeProject,

@@ -825,23 +825,6 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
       };
     }
 
-    const activeModel = getModelById(activeModelId, dynamicModels);
-    const compacted = compactConversationHistory(
-      workingMessages,
-      activeModel.contextWindow,
-      0.75,
-      params.codingContextPin
-    );
-    if (compacted.compacted) {
-      everCompacted = true;
-      workingMessages.splice(0, workingMessages.length, ...compacted.messages);
-    }
-    latestContextStats = {
-      ...compacted.stats,
-      compacted: everCompacted || compacted.stats.compacted,
-    };
-    callbacks.onContextStats?.(latestContextStats);
-
     stepsExecuted++;
     let stepText = '';
     let stepReasoning = '';
@@ -864,7 +847,9 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
     try {
       const { usedModel } = await streamWithRateLimitFallback({
         primaryModelId: activeModelId,
-        fallbackModelIds: params.fallbackModelIds,
+        fallbackModelIds: modelId === 'cloud-auto' && activeModelId !== 'cloud-auto'
+          ? [...new Set(getFallbackModelCandidates('cloud-auto', keys, dynamicModels, { autoFallback: true }).map((model) => model.id))]
+          : params.fallbackModelIds,
         keys,
         dynamicModels,
         manualModelOverrides,
@@ -878,13 +863,13 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
         websiteBuild: buildingWebsite,
         routeFixture: params.routeFixture,
         messages: workingMessages,
-        prepareMessages: (model) =>
-          compactConversationHistory(
-            workingMessages,
-            model.contextWindow,
-            0.75,
-            params.codingContextPin
-          ).messages,
+        prepareMessages: (model) => {
+          const compacted = compactConversationHistory(workingMessages, model.contextWindow, 0.75, params.codingContextPin);
+          everCompacted ||= compacted.compacted;
+          latestContextStats = { ...compacted.stats, compacted: everCompacted };
+          callbacks.onContextStats?.(latestContextStats);
+          return compacted.messages;
+        },
         tools,
         signal,
         fetchFn,

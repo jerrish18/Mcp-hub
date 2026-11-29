@@ -389,7 +389,9 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
   req.onQuota?.(res.headers);
   if (res.status === 429) {
     const retryAfter = res.headers.get('retry-after');
-    const delay = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : undefined;
+    const retryDate = retryAfter ? Date.parse(retryAfter) : NaN;
+    const delay = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000
+      : Number.isFinite(retryDate) ? Math.max(0, retryDate - Date.now()) : undefined;
     const errText = extractReadableApiError(await res.text());
     throw new RateLimitError(`${PROVIDER_INFO[model.provider].name} rate limit (429): ${redactSecrets(errText, [apiKey])}`, delay);
   }
@@ -416,11 +418,9 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
     throw new Error(`${PROVIDER_INFO[model.provider].name} API error (${res.status}): ${redactSecrets(errText, [apiKey])}`);
   }
 
-  let emittedText = false;
   const thinkParser = createThinkTagParser(
     (delta) => onEvent({ type: 'reasoning_delta', delta }),
     (delta) => {
-      emittedText = true;
       onEvent({ type: 'text_delta', delta });
     }
   );
@@ -481,10 +481,17 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
       thinkParser.push(message.content);
     }
     thinkParser.flush();
+    if (choice?.finish_reason === 'error') {
+      throw new ModelUnavailableError(`${PROVIDER_INFO[model.provider].name} stopped generating. Any received source is kept below.`);
+    }
+    if (choice?.finish_reason === 'length') {
+      throw new ModelUnavailableError('The model reached its output limit. Try a model with a larger output limit or generate the project in smaller parts.');
+    }
+    if (choice?.finish_reason === 'content_filter') {
+      throw new Error(`${PROVIDER_INFO[model.provider].name} blocked the response due to a content filter.`);
+    }
     const rawCalls = choice && 'message' in choice ? choice.message?.tool_calls : undefined;
-    let hasToolCalls = false;
     if ((model.provider !== 'local' || req.allowLocalTools) && Array.isArray(rawCalls) && rawCalls.length > 0) {
-      hasToolCalls = true;
       const calls: LlmToolCall[] = rawCalls.map((tc, i) => {
         const trimmedArgs = (tc.function?.arguments ?? '').trim();
         let parsedArguments: Record<string, unknown> | undefined;
@@ -504,21 +511,12 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
       });
       onEvent({ type: 'tool_calls', calls });
     }
-    if (choice?.finish_reason === 'error') {
-      throw new Error(`${PROVIDER_INFO[model.provider].name} stopped generating. Any received source is kept below.`);
-    }
-    if (choice?.finish_reason === 'length') {
-      throw new Error('The model reached its output limit. Try a model with a larger output limit or generate the project in smaller parts.');
-    }
-    if (choice?.finish_reason === 'content_filter' && !emittedText && !hasToolCalls) {
-      throw new Error(`${PROVIDER_INFO[model.provider].name} blocked the response due to a content filter.`);
-    }
     onEvent({ type: 'done' });
     return;
   }
 
   if (!res.body) {
-    throw new Error(`${PROVIDER_INFO[model.provider].name} returned an empty stream.`);
+    throw new ModelUnavailableError(`${PROVIDER_INFO[model.provider].name} returned an empty stream.`);
   }
 
   const toolSlots: Array<{ id: string; explicitId?: string; name: string; rawArgs: string }> = [];
@@ -558,6 +556,7 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
       const delta = choice?.delta ?? {};
 
       const reasoning = delta.reasoning_content ?? delta.reasoning;
+      if (reasoning || delta.content || delta.tool_calls?.length) req.onActivity?.();
       if (reasoning) {
         onEvent({ type: 'reasoning_delta', delta: reasoning });
       }
@@ -596,18 +595,17 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
       if (choice?.finish_reason) finished = true;
       if (choice?.finish_reason === 'error') {
         thinkParser.flush();
-        throw new Error(`${PROVIDER_INFO[model.provider].name} stopped generating. Any received source is kept below.`);
+        throw new ModelUnavailableError(`${PROVIDER_INFO[model.provider].name} stopped generating. Any received source is kept below.`);
       }
       if (choice?.finish_reason === 'length') {
         thinkParser.flush();
-        throw new Error('The model reached its output limit. Try a model with a larger output limit or generate the project in smaller parts.');
+        throw new ModelUnavailableError('The model reached its output limit. Try a model with a larger output limit or generate the project in smaller parts.');
       }
       if (choice?.finish_reason === 'content_filter') {
         thinkParser.flush();
-        if (!emittedText && toolSlots.length === 0) {
-          throw new Error(`${PROVIDER_INFO[model.provider].name} blocked the response due to a content filter.`);
-        }
+        throw new Error(`${PROVIDER_INFO[model.provider].name} blocked the response due to a content filter.`);
       }
+      if (finished) break;
     }
   } catch (error) {
     if (model.provider !== 'local' && !signal?.aborted && error instanceof TypeError) {

@@ -1,100 +1,8 @@
 import type { CodeRoleAssignments, CodingRole, ModelConfig, ProviderId } from '../types';
 
-/**
- * Single configuration source for all cloud LLM model IDs.
- * Free-tier model slugs change periodically; update IDs here or use "Sync live models" in Settings.
- */
+import { CURATED_CLOUD_MODELS } from './freeRouteEvidence';
+
 export const FREE_MODELS: ModelConfig[] = [
-  {
-    id: 'gemini-4-hydrogen',
-    provider: 'gemini',
-    label: 'Gemini 4 Flash (Hydrogen)',
-    description: 'Fast reasoning, 1M context, reliable native tool calling on Google AI free tier.',
-    contextWindow: 1_000_000,
-    supportsThinkingLevel: true,
-    isFreeTier: true,
-  },
-  {
-    id: 'gemini-3.1-flash-lite',
-    provider: 'gemini',
-    label: 'Gemini 3.1 Flash-Lite',
-    description: 'Ultra-low latency lightweight Gemini tier; great fallback when Flash has high demand.',
-    contextWindow: 1_000_000,
-    supportsThinkingLevel: true,
-    isFreeTier: true,
-  },
-  {
-    id: 'gemini-4-neon',
-    provider: 'gemini',
-    label: 'Gemini 4 Pro (Neon)',
-    description: 'Deep reasoning for multi-step agent planning and complex MCP tool orchestration.',
-    contextWindow: 1_000_000,
-    supportsThinkingLevel: true,
-    isFreeTier: true,
-  },
-  {
-    id: 'openai/gpt-oss-120b',
-    provider: 'groq',
-    label: 'GPT-OSS 120B (Groq)',
-    description: 'Open-weight 120B class model on Groq with reasoning effort levels and tool calling.',
-    contextWindow: 128_000,
-    supportsReasoningEffort: true,
-    isFreeTier: true,
-  },
-  {
-    id: 'openai/gpt-oss-20b',
-    provider: 'groq',
-    label: 'GPT-OSS 20B (Groq)',
-    description: 'Fast low-latency open-weight model on Groq with reasoning effort support.',
-    contextWindow: 128_000,
-    supportsReasoningEffort: true,
-    isFreeTier: true,
-  },
-  {
-    id: 'qwen/qwen3-32b',
-    provider: 'groq',
-    label: 'Qwen 3 32B (Groq)',
-    description: 'Fast open reasoning model on Groq with explicit effort support and tool calls.',
-    contextWindow: 131_072,
-    supportsReasoningEffort: true,
-    isFreeTier: true,
-  },
-  {
-    id: 'llama-3.1-8b-instant',
-    provider: 'groq',
-    label: 'Llama 3.1 8B Instant (Groq)',
-    description: 'Sub-second lightweight Llama model on Groq free tier.',
-    contextWindow: 128_000,
-    supportsReasoningEffort: false,
-    isFreeTier: true,
-  },
-  {
-    id: 'openrouter/free',
-    provider: 'openrouter',
-    label: 'OpenRouter Free Auto-Router',
-    description: 'Official OpenRouter free router that automatically picks an active free model.',
-    contextWindow: 128_000,
-    supportsReasoningEffort: false,
-    isFreeTier: true,
-  },
-  {
-    id: 'qwen/qwen3.7-plus:free',
-    provider: 'openrouter',
-    label: 'Qwen 3.7 Plus (OpenRouter Free)',
-    description: 'Modern Qwen free-tier successor on OpenRouter with strong reasoning & tools.',
-    contextWindow: 131_072,
-    supportsReasoningEffort: true,
-    isFreeTier: true,
-  },
-  {
-    id: 'meta-llama/llama-3.3-70b-instruct:free',
-    provider: 'openrouter',
-    label: 'Llama 3.3 70B (OpenRouter Free)',
-    description: 'Free-tier Llama 3.3 70B instruct model on OpenRouter.',
-    contextWindow: 128_000,
-    supportsReasoningEffort: false,
-    isFreeTier: true,
-  },
   {
     id: 'demo-sandbox',
     provider: 'demo',
@@ -152,7 +60,7 @@ export const PROVIDER_INFO: Record<
   },
 };
 
-export const DEFAULT_MODEL_ID = 'gemini-4-hydrogen';
+export const DEFAULT_MODEL_ID = 'cloud-auto';
 
 export const MODEL_MIGRATION_ALIASES: Record<string, string> = {
   'openai/gpt-oss-120b:free': 'openai/gpt-oss-120b',
@@ -181,6 +89,11 @@ export const MODEL_MIGRATION_ALIASES: Record<string, string> = {
 
 export function normalizeModelId(modelId: string): string {
   return Object.hasOwn(MODEL_MIGRATION_ALIASES, modelId) ? MODEL_MIGRATION_ALIASES[modelId] : modelId;
+}
+
+export function getSelectableModelId(modelId: string): string {
+  const id = normalizeModelId(modelId);
+  return id === 'demo-sandbox' || id.startsWith('local:') || CURATED_CLOUD_MODELS.has(id) ? id : DEFAULT_MODEL_ID;
 }
 
 export function formatReadableModelSlug(modelId: string): string {
