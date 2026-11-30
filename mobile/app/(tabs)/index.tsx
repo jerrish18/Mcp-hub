@@ -8,17 +8,33 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { ArrowUp, ChevronDown, MessageSquare, Mic, MicOff, Plus, Square } from 'lucide-react-native';
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  FolderCode,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Square,
+} from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { fetch as expoFetch } from 'expo/fetch';
 import {
   classifyProviderFailure,
   getAvailableModels,
+  getModelCostTier,
+  getOrchestratorModels,
   getUnavailableCatalogModelsWithDetails,
   isModelManuallyOverridden,
   preserveCatalogForSameCredentials,
@@ -27,8 +43,23 @@ import {
   validateAllConfiguredProviderKeys,
 } from '@core/services/llm/provider';
 import { CATALOG_TTL } from '@core/services/llm/freeRegistry';
+import {
+  createInitialCodingSession,
+  resolveCodingRoleModel,
+  reviseCodingPlanPhase,
+  runCodingExecutionPhase,
+  runCodingPlanPhase,
+  supportsCodingRole,
+} from '@core/services/llm/codingOrchestrator';
+import { WorkspaceVfs } from '@core/services/llm/toolHarness';
 import { safeErrorMessage } from '@core/utils/redact';
-import { getModelById, normalizeModelId, PROVIDER_INFO } from '@core/config/models';
+import {
+  CODING_ROLE_METADATA,
+  getModelById,
+  getShortModelName,
+  normalizeModelId,
+  PROVIDER_INFO,
+} from '@core/config/models';
 import { runAgentLoop } from '@core/services/llm/agentLoop';
 import type { LlmConversationItem } from '@core/services/llm/types';
 import { connectAndInspectServer } from '@core/services/mcp/client';
@@ -41,10 +72,17 @@ import type {
   ChatMessage,
   ChatMode,
   CloudProvider,
+  CodeOrchestrationSettings,
+  CodingExecutionStyle,
+  CodingPlan,
+  CodingRole,
+  CodingSessionState,
   Conversation,
   EffortLevel,
   McpServerConfig,
   ModelConfig,
+  ModelCostTier,
+  ModelRoute,
   ProviderKeys,
   ProviderKeyStatus,
   ProviderValidationResult,
@@ -104,6 +142,24 @@ function buildHistoryFromMessages(msgs: ChatMessage[]): LlmConversationItem[] {
   return items;
 }
 
+function formatCostTierLabel(tier: ModelCostTier): string {
+  switch (tier) {
+    case 'zero_cost':
+      return 'Zero-cost route';
+    case 'free_tier_key':
+      return 'Free-tier API key';
+    case 'paid_override':
+      return 'Manual override · may bill';
+  }
+}
+
+const DEFAULT_ORCHESTRATION: CodeOrchestrationSettings = DEFAULT_SETTINGS.codeOrchestration ?? {
+  mode: 'custom',
+  roles: { architect: null, coder: null, reviewer: null },
+  autoRun: false,
+  executionStyle: 'auto',
+};
+
 export default function MobileChatScreen() {
   const params = useLocalSearchParams<{ sharedText?: string }>();
   const [agents, setAgents] = useState<AgentProfile[]>(BUILT_IN_AGENTS);
@@ -115,7 +171,13 @@ export default function MobileChatScreen() {
   const [effort, setEffort] = useState<EffortLevel>('medium');
   const [chatMode, setChatMode] = useState<ChatMode>('professional');
   const [selectedModelId, setSelectedModelId] = useState<string | undefined>();
+  const [codingSession, setCodingSession] = useState<CodingSessionState | undefined>(undefined);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [rolePickerTarget, setRolePickerTarget] = useState<CodingRole | null>(null);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState<'files' | 'diffs' | 'trace'>('files');
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
+  const [revisionDrafts, setRevisionDrafts] = useState<Record<string, string>>({});
   const [showUnavailableModels, setShowUnavailableModels] = useState(false);
   const catalogKeys = useRef<ProviderKeys>({});
   const [cloudModels, setCloudModels] = useState<ModelConfig[]>([]);
@@ -137,11 +199,14 @@ export default function MobileChatScreen() {
   const speechModuleRef = useRef<ExpoSpeechRecognitionLike | null>(null);
   const speechSubsRef = useRef<Array<{ remove: () => void }>>([]);
   const latestMessagesRef = useRef<ChatMessage[]>([]);
+  const latestSessionRef = useRef<CodingSessionState | undefined>(undefined);
 
   latestMessagesRef.current = messages;
+  latestSessionRef.current = codingSession;
 
   const agent = agents.find((a) => a.id === selectedAgentId) ?? agents[0] ?? BUILT_IN_AGENTS[0];
   const model = getModelById(selectedModelId ?? agent.defaultModelId, cloudModels);
+  const orchestration: CodeOrchestrationSettings = settings.codeOrchestration ?? DEFAULT_ORCHESTRATION;
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -192,7 +257,13 @@ export default function MobileChatScreen() {
   }, [params.sharedText]);
 
   const persistConvSnapshot = useCallback(
-    async (nextMessages: ChatMessage[], titleSeed?: string, mode = chatMode, modelId = model.id) => {
+    async (
+      nextMessages: ChatMessage[],
+      titleSeed?: string,
+      mode = chatMode,
+      modelId = model.id,
+      nextSession: CodingSessionState | undefined = latestSessionRef.current
+    ) => {
       const now = Date.now();
       const existing = conversations.find((c) => c.id === activeConvId);
       const convId = activeConvId ?? `conv_${now}`;
@@ -209,6 +280,7 @@ export default function MobileChatScreen() {
         knowledgeSource: 'auto',
         studyInstructions: agent.studyInstructions ?? '',
         messages: nextMessages,
+        codingSession: nextSession,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };
@@ -240,7 +312,6 @@ export default function MobileChatScreen() {
       ]);
       if (!mounted) return;
 
-      // Ensure virtual sandbox tools are inspected for mobile
       const hydratedServers = await Promise.all(
         prefs.servers.map(async (srv) => {
           if (srv.enabled && srv.url === 'virtual://mcp-hub-sandbox' && srv.tools.length === 0) {
@@ -270,6 +341,7 @@ export default function MobileChatScreen() {
         setEffort(chosen.effort);
         setChatMode(chosen.chatMode ?? 'professional');
         setSelectedModelId(chosen.modelId);
+        setCodingSession(chosen.codingSession);
       } else {
         const now = Date.now();
         const initialConv: Conversation = {
@@ -293,6 +365,7 @@ export default function MobileChatScreen() {
         setConversations([initialConv]);
         setActiveConvId(initialConv.id);
         setMessages([]);
+        setCodingSession(undefined);
       }
     })();
 
@@ -318,6 +391,12 @@ export default function MobileChatScreen() {
     };
   }, [abortCtrl]);
 
+  const updateSettingsPersisted = (patch: Partial<AppSettings>) => {
+    const nextSettings: AppSettings = { ...settings, ...patch };
+    setSettings(nextSettings);
+    void saveMobilePrefs({ settings: nextSettings });
+  };
+
   const handleToggleVoice = async () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setVoiceHint('');
@@ -334,7 +413,7 @@ export default function MobileChatScreen() {
       setVoiceHint(
         Platform.OS === 'ios'
           ? 'Tap the microphone key on your iOS keyboard to dictate directly.'
-          : 'Tap the Gboard microphone key on your Android keyboard to dictate directly.'
+          : 'Tap the microphone key on your Android keyboard to dictate directly.'
       );
       return;
     }
@@ -396,6 +475,7 @@ export default function MobileChatScreen() {
       knowledgeSource: 'auto',
       studyInstructions: agent.studyInstructions ?? '',
       messages: [],
+      codingSession: chatMode === 'coding' ? createInitialCodingSession() : undefined,
       createdAt: now,
       updatedAt: now,
     };
@@ -404,6 +484,7 @@ export default function MobileChatScreen() {
     setConversations((prev) => [conv, ...prev]);
     setActiveConvId(conv.id);
     setMessages([]);
+    setCodingSession(conv.codingSession);
   };
 
   const handleCycleAgent = async () => {
@@ -418,6 +499,210 @@ export default function MobileChatScreen() {
     approvalResolverRef.current = null;
     setPendingApproval(null);
     resolver?.(decision);
+  };
+
+  const buildOrchestratorCallbacks = (
+    assistantId: string,
+    getLatestMessages: () => ChatMessage[],
+    setLatestMessages: (next: ChatMessage[]) => void
+  ) => ({
+    onTextDelta: (fullText: string) => {
+      const updated = getLatestMessages().map((m) =>
+        m.id === assistantId ? { ...m, content: fullText } : m
+      );
+      setLatestMessages(updated);
+      setMessages(updated);
+    },
+    onReasoningDelta: (reasoning: string) => {
+      const updated = getLatestMessages().map((m) =>
+        m.id === assistantId ? { ...m, reasoning } : m
+      );
+      setLatestMessages(updated);
+      setMessages(updated);
+    },
+    onToolCallsUpdated: (calls: ToolCallRecord[]) => {
+      const updated = getLatestMessages().map((m) =>
+        m.id === assistantId ? { ...m, toolCalls: calls } : m
+      );
+      setLatestMessages(updated);
+      setMessages(updated);
+    },
+    onCitationsUpdated: () => {},
+    onTraceUpdated: () => {},
+    onPlanUpdated: (nextPlan: CodingPlan) => {
+      const updated = getLatestMessages().map((m) =>
+        m.id === assistantId ? { ...m, codingPlan: nextPlan } : m
+      );
+      setLatestMessages(updated);
+      setMessages(updated);
+    },
+    onSessionUpdated: (nextSess: CodingSessionState) => {
+      latestSessionRef.current = nextSess;
+      setCodingSession(nextSess);
+    },
+    onFallbackNotice: () => {},
+    requestApproval: (req: Omit<PendingApproval, 'resolve'>) => {
+      void scheduleApprovalNeededNotification(req.serverName, req.toolName);
+      return new Promise<ApprovalDecision>((resolve) => {
+        approvalResolverRef.current = resolve;
+        setPendingApproval(req);
+      });
+    },
+    onAlwaysAllowTool: (qualifiedKey: string) => {
+      const updatedAllowed = Array.from(new Set([...settings.alwaysAllowedTools, qualifiedKey]));
+      updateSettingsPersisted({ alwaysAllowedTools: updatedAllowed });
+    },
+    getServerSecrets: loadServerSecrets,
+    saveServerSecrets,
+  });
+
+  const handleRunCodingExecution = async (
+    messageId: string,
+    planToRun: CodingPlan,
+    resumeMode: 'fresh' | 'resume' | 'retry_failed' = 'fresh'
+  ) => {
+    if (running) return;
+    const ctrl = new AbortController();
+    setAbortCtrl(ctrl);
+    setRunning(true);
+    let latestMsgs = latestMessagesRef.current.map((m) =>
+      m.id === messageId ? { ...m, isStreaming: true, error: undefined } : m
+    );
+    setMessages(latestMsgs);
+    const setMsgs = (next: ChatMessage[]) => {
+      latestMsgs = next;
+    };
+    let keys: ProviderKeys = {};
+    try {
+      keys = await loadProviderKeys();
+      const baseSession = latestSessionRef.current ?? createInitialCodingSession();
+      const execRes = await runCodingExecutionPhase({
+        plan: planToRun,
+        session: baseSession,
+        orchestration,
+        activeModelId: model.id,
+        effort,
+        agent,
+        keys,
+        dynamicModels: cloudModels,
+        manualModelOverrides: settings.manualModelOverrides ?? [],
+        providerValidation,
+        preferredRoutes: settings.preferredRoutes,
+        resumeMode,
+        allowLocalTools: Boolean(settings.localModelToolsEnabled),
+        servers: servers.filter((s) => s.enabled),
+        confirmBeforeWrite: settings.confirmBeforeWrite,
+        alwaysAllowedTools: settings.alwaysAllowedTools,
+        alwaysAllowedRules: settings.alwaysAllowedRules ?? [],
+        toolPolicies: settings.toolPolicies ?? [],
+        toolOutputBudgetChars: settings.toolOutputBudgetChars ?? 8000,
+        signal: ctrl.signal,
+        fetchFn: expoFetch as unknown as typeof fetch,
+        callbacks: buildOrchestratorCallbacks(messageId, () => latestMsgs, setMsgs),
+      });
+      latestSessionRef.current = execRes.session;
+      setCodingSession(execRes.session);
+      const finalized = latestMsgs.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              content: execRes.finalText,
+              codingPlan: execRes.plan,
+              isStreaming: false,
+            }
+          : m
+      );
+      setMessages(finalized);
+      await persistConvSnapshot(finalized, undefined, 'coding', model.id, execRes.session);
+      void scheduleRunCompleteNotification(execRes.finalText);
+    } catch (error) {
+      const isAbort = error instanceof DOMException && error.name === 'AbortError';
+      const errMsg = safeErrorMessage(error, Object.values(keys).filter((k): k is string => Boolean(k)));
+      const finalized = latestMsgs.map((m) => {
+        if (m.id !== messageId) return m;
+        const pausedPlan = m.codingPlan
+          ? { ...m.codingPlan, phase: (isAbort ? 'paused' : 'failed') as CodingPlan['phase'], updatedAt: Date.now() }
+          : m.codingPlan;
+        return {
+          ...m,
+          codingPlan: pausedPlan,
+          error: isAbort ? undefined : errMsg,
+          content: isAbort
+            ? (m.content || 'Paused at checkpoint. Tap Resume to continue.')
+            : m.content,
+          isStreaming: false,
+        };
+      });
+      setMessages(finalized);
+      await persistConvSnapshot(finalized, undefined, 'coding', model.id, latestSessionRef.current);
+    } finally {
+      setRunning(false);
+      setAbortCtrl(null);
+    }
+  };
+
+  const handleRevisePlan = async (messageId: string, feedback: string) => {
+    const trimmed = feedback.trim();
+    const targetMsg = messages.find((m) => m.id === messageId);
+    if (!trimmed || !targetMsg?.codingPlan || running) return;
+    setRevisionDrafts((prev) => ({ ...prev, [messageId]: '' }));
+    const ctrl = new AbortController();
+    setAbortCtrl(ctrl);
+    setRunning(true);
+    let latestMsgs = messages.map((m) =>
+      m.id === messageId ? { ...m, isStreaming: true, error: undefined } : m
+    );
+    setMessages(latestMsgs);
+    const setMsgs = (next: ChatMessage[]) => {
+      latestMsgs = next;
+    };
+    let keys: ProviderKeys = {};
+    try {
+      keys = await loadProviderKeys();
+      const res = await reviseCodingPlanPhase({
+        plan: targetMsg.codingPlan,
+        feedback: trimmed,
+        session: latestSessionRef.current ?? createInitialCodingSession(),
+        orchestration,
+        activeModelId: model.id,
+        effort,
+        agent,
+        keys,
+        dynamicModels: cloudModels,
+        manualModelOverrides: settings.manualModelOverrides ?? [],
+        providerValidation,
+        preferredRoutes: settings.preferredRoutes,
+        allowLocalTools: Boolean(settings.localModelToolsEnabled),
+        servers: servers.filter((s) => s.enabled),
+        confirmBeforeWrite: settings.confirmBeforeWrite,
+        alwaysAllowedTools: settings.alwaysAllowedTools,
+        alwaysAllowedRules: settings.alwaysAllowedRules ?? [],
+        toolPolicies: settings.toolPolicies ?? [],
+        toolOutputBudgetChars: settings.toolOutputBudgetChars ?? 8000,
+        signal: ctrl.signal,
+        fetchFn: expoFetch as unknown as typeof fetch,
+        callbacks: buildOrchestratorCallbacks(messageId, () => latestMsgs, setMsgs),
+      });
+      latestSessionRef.current = res.session;
+      setCodingSession(res.session);
+      const finalized = latestMsgs.map((m) =>
+        m.id === messageId
+          ? { ...m, content: res.summaryText, codingPlan: res.plan, isStreaming: false }
+          : m
+      );
+      setMessages(finalized);
+      await persistConvSnapshot(finalized, undefined, 'coding', model.id, res.session);
+    } catch (error) {
+      const errMsg = safeErrorMessage(error, Object.values(keys).filter((k): k is string => Boolean(k)));
+      const finalized = latestMsgs.map((m) =>
+        m.id === messageId ? { ...m, error: errMsg, isStreaming: false } : m
+      );
+      setMessages(finalized);
+      await persistConvSnapshot(finalized, undefined, 'coding', model.id, latestSessionRef.current);
+    } finally {
+      setRunning(false);
+      setAbortCtrl(null);
+    }
   };
 
   const handleSend = async () => {
@@ -444,98 +729,198 @@ export default function MobileChatScreen() {
     };
 
     const historyBeforeSend = [...messages, userMsg];
-    const nextMessages = [...historyBeforeSend, assistantMsg];
-    setMessages(nextMessages);
+    let latestMessages = [...historyBeforeSend, assistantMsg];
+    setMessages(latestMessages);
+    const setMsgs = (next: ChatMessage[]) => {
+      latestMessages = next;
+    };
     const ctrl = new AbortController();
     setAbortCtrl(ctrl);
     setRunning(true);
 
-    let latestMessages = nextMessages;
     let keys: ProviderKeys = {};
     let chosenModelId = model.id;
     try {
       keys = await loadProviderKeys();
       const manualOverrides = settings.manualModelOverrides ?? [];
-      const available = getAvailableModels(keys, cloudModels, manualOverrides);
+      const available = getAvailableModels(keys, cloudModels, manualOverrides, providerValidation);
       const modelId = selectedModelId === 'cloud-auto' || (chatMode === 'coding' && !selectedModelId)
         ? 'cloud-auto' : available.some((candidate) => candidate.id === model.id) ? model.id
           : selectedModelId && chatMode === 'coding' ? selectedModelId
             : available.some((candidate) => candidate.routes?.length) ? 'cloud-auto' : 'demo-sandbox';
       chosenModelId = modelId;
-      const res = await runAgentLoop({
-        agent,
-        modelId,
-        chatMode,
-        dynamicModels: cloudModels,
-        manualModelOverrides: manualOverrides,
-        allowLocalTools: Boolean(settings.localModelToolsEnabled),
-        fetchFn: expoFetch as unknown as typeof fetch,
-        effort,
-        keys,
-        servers: servers.filter((s) => s.enabled),
-        history: buildHistoryFromMessages(historyBeforeSend),
-        a2uiMode: settings.a2uiMode,
-        maxSteps: settings.maxAgentSteps,
-        confirmBeforeWrite: settings.confirmBeforeWrite,
-        alwaysAllowedTools: settings.alwaysAllowedTools,
-        signal: ctrl.signal,
-        callbacks: {
-          onTextDelta: (fullText) => {
-            latestMessages = latestMessages.map((m) =>
-              m.id === assistantId ? { ...m, content: fullText } : m
-            );
-            setMessages(latestMessages);
-          },
-          onReasoningDelta: (reasoning) => {
-            latestMessages = latestMessages.map((m) => m.id === assistantId ? { ...m, reasoning } : m);
-            setMessages(latestMessages);
-          },
-          onToolCallsUpdated: (calls: ToolCallRecord[]) => {
-            latestMessages = latestMessages.map((m) =>
-              m.id === assistantId ? { ...m, toolCalls: calls } : m
-            );
-            setMessages(latestMessages);
-          },
-          onFallbackNotice: () => {},
-          requestApproval: (req) => {
-            void scheduleApprovalNeededNotification(req.serverName, req.toolName);
-            return new Promise<ApprovalDecision>((resolve) => {
-              approvalResolverRef.current = resolve;
-              setPendingApproval(req);
-            });
-          },
-          onAlwaysAllowTool: (qualifiedKey) => {
-            const updatedAllowed = Array.from(
-              new Set([...settings.alwaysAllowedTools, qualifiedKey])
-            );
-            const nextSettings = { ...settings, alwaysAllowedTools: updatedAllowed };
-            setSettings(nextSettings);
-            void saveMobilePrefs({ settings: nextSettings });
-          },
-          getServerSecrets: loadServerSecrets,
-          saveServerSecrets,
-        },
-      });
 
-      const finalized = latestMessages.map((m) =>
-        m.id === assistantId ? { ...m, content: res.finalText, reasoning: res.finalReasoning, modelId: res.usedModelId, isStreaming: false } : m
-      );
-      setMessages(finalized);
-      await persistConvSnapshot(finalized, trimmed);
-      void scheduleRunCompleteNotification(res.finalText);
+      if (chatMode === 'coding') {
+        const baseSession = latestSessionRef.current ?? createInitialCodingSession();
+        const planRes = await runCodingPlanPhase({
+          prompt: trimmed,
+          session: baseSession,
+          orchestration,
+          activeModelId: modelId,
+          effort,
+          agent,
+          keys,
+          dynamicModels: cloudModels,
+          manualModelOverrides: manualOverrides,
+          providerValidation,
+          preferredRoutes: settings.preferredRoutes,
+          allowLocalTools: Boolean(settings.localModelToolsEnabled),
+          servers: servers.filter((s) => s.enabled),
+          confirmBeforeWrite: settings.confirmBeforeWrite,
+          alwaysAllowedTools: settings.alwaysAllowedTools,
+          alwaysAllowedRules: settings.alwaysAllowedRules ?? [],
+          toolPolicies: settings.toolPolicies ?? [],
+          toolOutputBudgetChars: settings.toolOutputBudgetChars ?? 8000,
+          signal: ctrl.signal,
+          fetchFn: expoFetch as unknown as typeof fetch,
+          callbacks: buildOrchestratorCallbacks(assistantId, () => latestMessages, setMsgs),
+        });
+        latestSessionRef.current = planRes.session;
+        setCodingSession(planRes.session);
+        const shouldAutoExecute =
+          planRes.plan.autoRun || planRes.plan.executionStyle === 'fast';
+        if (shouldAutoExecute) {
+          const execRes = await runCodingExecutionPhase({
+            plan: planRes.plan,
+            session: planRes.session,
+            orchestration,
+            activeModelId: modelId,
+            effort,
+            agent,
+            keys,
+            dynamicModels: cloudModels,
+            manualModelOverrides: manualOverrides,
+            providerValidation,
+            preferredRoutes: settings.preferredRoutes,
+            resumeMode: 'fresh',
+            allowLocalTools: Boolean(settings.localModelToolsEnabled),
+            servers: servers.filter((s) => s.enabled),
+            confirmBeforeWrite: settings.confirmBeforeWrite,
+            alwaysAllowedTools: settings.alwaysAllowedTools,
+            alwaysAllowedRules: settings.alwaysAllowedRules ?? [],
+            toolPolicies: settings.toolPolicies ?? [],
+            toolOutputBudgetChars: settings.toolOutputBudgetChars ?? 8000,
+            signal: ctrl.signal,
+            fetchFn: expoFetch as unknown as typeof fetch,
+            callbacks: buildOrchestratorCallbacks(assistantId, () => latestMessages, setMsgs),
+          });
+          latestSessionRef.current = execRes.session;
+          setCodingSession(execRes.session);
+          const finalized = latestMessages.map((m) =>
+            m.id === assistantId
+              ? { ...m, content: execRes.finalText, codingPlan: execRes.plan, isStreaming: false }
+              : m
+          );
+          setMessages(finalized);
+          await persistConvSnapshot(finalized, trimmed, 'coding', modelId, execRes.session);
+          void scheduleRunCompleteNotification(execRes.finalText);
+        } else {
+          const finalized = latestMessages.map((m) =>
+            m.id === assistantId
+              ? { ...m, content: planRes.summaryText, codingPlan: planRes.plan, isStreaming: false }
+              : m
+          );
+          setMessages(finalized);
+          await persistConvSnapshot(finalized, trimmed, 'coding', modelId, planRes.session);
+        }
+      } else {
+        const res = await runAgentLoop({
+          agent,
+          modelId,
+          chatMode,
+          dynamicModels: cloudModels,
+          manualModelOverrides: manualOverrides,
+          preferredRoutes: settings.preferredRoutes,
+          allowLocalTools: Boolean(settings.localModelToolsEnabled),
+          fetchFn: expoFetch as unknown as typeof fetch,
+          effort,
+          keys,
+          servers: servers.filter((s) => s.enabled),
+          history: buildHistoryFromMessages(historyBeforeSend),
+          a2uiMode: settings.a2uiMode,
+          maxSteps: settings.maxAgentSteps,
+          confirmBeforeWrite: settings.confirmBeforeWrite,
+          alwaysAllowedTools: settings.alwaysAllowedTools,
+          signal: ctrl.signal,
+          callbacks: {
+            onTextDelta: (fullText) => {
+              latestMessages = latestMessages.map((m) =>
+                m.id === assistantId ? { ...m, content: fullText } : m
+              );
+              setMessages(latestMessages);
+            },
+            onReasoningDelta: (reasoning) => {
+              latestMessages = latestMessages.map((m) =>
+                m.id === assistantId ? { ...m, reasoning } : m
+              );
+              setMessages(latestMessages);
+            },
+            onToolCallsUpdated: (calls: ToolCallRecord[]) => {
+              latestMessages = latestMessages.map((m) =>
+                m.id === assistantId ? { ...m, toolCalls: calls } : m
+              );
+              setMessages(latestMessages);
+            },
+            onFallbackNotice: () => {},
+            requestApproval: (req) => {
+              void scheduleApprovalNeededNotification(req.serverName, req.toolName);
+              return new Promise<ApprovalDecision>((resolve) => {
+                approvalResolverRef.current = resolve;
+                setPendingApproval(req);
+              });
+            },
+            onAlwaysAllowTool: (qualifiedKey) => {
+              const updatedAllowed = Array.from(
+                new Set([...settings.alwaysAllowedTools, qualifiedKey])
+              );
+              updateSettingsPersisted({ alwaysAllowedTools: updatedAllowed });
+            },
+            getServerSecrets: loadServerSecrets,
+            saveServerSecrets,
+          },
+        });
+
+        const finalized = latestMessages.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                content: res.finalText,
+                reasoning: res.finalReasoning,
+                modelId: res.usedModelId,
+                isStreaming: false,
+              }
+            : m
+        );
+        setMessages(finalized);
+        await persistConvSnapshot(finalized, trimmed);
+        void scheduleRunCompleteNotification(res.finalText);
+      }
     } catch (error) {
-      const classified = classifyProviderFailure(error);
-      setModelFailures((prev) => ({
-        ...prev,
-        [normalizeModelId(chosenModelId)]: {
-          status: classified.status,
-          badge: classified.badge,
-          detail: classified.detail,
-        },
-      }));
+      const isAbort = error instanceof DOMException && error.name === 'AbortError';
+      if (!isAbort) {
+        const classified = classifyProviderFailure(error);
+        setModelFailures((prev) => ({
+          ...prev,
+          [normalizeModelId(chosenModelId)]: {
+            status: classified.status,
+            badge: classified.badge,
+            detail: classified.detail,
+          },
+        }));
+      }
       const message = safeErrorMessage(error, Object.values(keys).filter((key): key is string => Boolean(key)));
       const finalized = latestMessages.map((m) =>
-        m.id === assistantId ? { ...m, error: message, isStreaming: false } : m
+        m.id === assistantId
+          ? {
+              ...m,
+              codingPlan: m.codingPlan
+                ? { ...m.codingPlan, phase: (isAbort ? 'paused' : 'failed') as CodingPlan['phase'], updatedAt: Date.now() }
+                : m.codingPlan,
+              error: isAbort ? undefined : message,
+              content: isAbort && chatMode === 'coding' ? (m.content || 'Paused at checkpoint.') : m.content,
+              isStreaming: false,
+            }
+          : m
       );
       setMessages(finalized);
       await persistConvSnapshot(finalized, trimmed);
@@ -552,18 +937,59 @@ export default function MobileChatScreen() {
     const nextOverrides = exists
       ? current.filter((id) => id !== targetModelId && normalizeModelId(id) !== normalized)
       : [...current, normalized];
-    const nextSettings: AppSettings = { ...settings, manualModelOverrides: nextOverrides };
-    setSettings(nextSettings);
+    updateSettingsPersisted({ manualModelOverrides: nextOverrides });
     setModelFailures((prev) => {
       const copy = { ...prev };
       delete copy[targetModelId];
       delete copy[normalized];
       return copy;
     });
-    void saveMobilePrefs({ settings: nextSettings });
   };
 
-  const pickerModels = getAvailableModels(catalogKeys.current, cloudModels, settings.manualModelOverrides ?? []);
+  const handleSelectPreferredRoute = (targetModelId: string, provider: CloudProvider | null) => {
+    const normalized = normalizeModelId(targetModelId);
+    const nextRoutes = { ...(settings.preferredRoutes ?? {}) };
+    if (provider) {
+      nextRoutes[normalized] = provider;
+    } else {
+      delete nextRoutes[normalized];
+    }
+    updateSettingsPersisted({ preferredRoutes: nextRoutes });
+  };
+
+  const handleWorkspaceAction = async (
+    action: (vfs: WorkspaceVfs) => boolean
+  ) => {
+    if (!codingSession) return;
+    const vfs = new WorkspaceVfs({
+      files: codingSession.files,
+      diffs: codingSession.diffs,
+      checkpoints: codingSession.checkpoints,
+    });
+    if (!action(vfs)) return;
+    const nextSession: CodingSessionState = {
+      ...codingSession,
+      files: vfs.getFilesSnapshot(),
+      diffs: vfs.getDiffsSnapshot(),
+      checkpoints: vfs.getCheckpointsSnapshot(),
+    };
+    latestSessionRef.current = nextSession;
+    setCodingSession(nextSession);
+    await persistConvSnapshot(messages, undefined, chatMode, model.id, nextSession);
+  };
+
+  const pickerModels = getAvailableModels(
+    catalogKeys.current,
+    cloudModels,
+    settings.manualModelOverrides ?? [],
+    providerValidation
+  );
+  const orchestratorModels = getOrchestratorModels({
+    keys: catalogKeys.current,
+    dynamicModels: cloudModels,
+    manualModelOverrides: settings.manualModelOverrides ?? [],
+    providerValidation,
+  });
   const unavailableModels = getUnavailableCatalogModelsWithDetails(
     pickerModels,
     catalogKeys.current,
@@ -573,6 +999,22 @@ export default function MobileChatScreen() {
   );
   const theme = useWorkspaceTheme(Boolean(settings.oledDark));
   const isDark = theme.dark;
+
+  const vfsFiles = Object.values(codingSession?.files ?? {}).sort((a, b) => a.path.localeCompare(b.path));
+  const vfsActiveFileCount = vfsFiles.filter((f) => f.status !== 'deleted').length;
+  const vfsDiffs = Object.values(codingSession?.diffs ?? {}).sort((a, b) => a.path.localeCompare(b.path));
+  const vfsPendingDiffCount = vfsDiffs.filter((d) => d.status === 'pending').length;
+  const vfsCheckpoints = [...(codingSession?.checkpoints ?? [])].reverse();
+  const vfsTraces = [...(codingSession?.toolTrace ?? [])].reverse();
+  const activePreviewFile =
+    vfsFiles.find((f) => f.path === selectedFilePath) ??
+    vfsFiles.find((f) => f.status !== 'deleted') ??
+    vfsFiles[0] ??
+    null;
+
+  const activePickerModelId = rolePickerTarget
+    ? resolveCodingRoleModel(rolePickerTarget, orchestration, orchestratorModels, model.id).model.id
+    : model.id;
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
@@ -618,28 +1060,192 @@ export default function MobileChatScreen() {
       </View>
 
       <Pressable accessibilityRole="button" accessibilityLabel="Choose model" disabled={running}
-        onPress={() => setModelPickerOpen(true)}
-        style={{ minHeight: 40, paddingHorizontal: 14, backgroundColor: theme.panel, borderBottomWidth: 1,
+        onPress={() => {
+          setRolePickerTarget(null);
+          setModelPickerOpen(true);
+        }}
+        style={{ minHeight: 44, paddingHorizontal: 14, backgroundColor: theme.panel, borderBottomWidth: 1,
           borderBottomColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Text numberOfLines={1} style={{ color: theme.muted, flex: 1 }}>
           {model.routes?.length || model.provider === 'demo' || model.provider === 'local' ? model.label : 'Automatic free model'}
         </Text>
         <ChevronDown color={theme.muted} size={16} />
       </Pressable>
-      <Modal visible={modelPickerOpen} animationType="slide" onRequestClose={() => setModelPickerOpen(false)}>
+
+      {/* Code Mode Orchestration Controls */}
+      {chatMode === 'coding' && (
+        <View style={{ backgroundColor: theme.panel, borderBottomWidth: 1, borderBottomColor: theme.border, paddingHorizontal: 12, paddingVertical: 8, gap: 8 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, alignItems: 'center' }}>
+            {(['auto', 'fast', 'plan'] as CodingExecutionStyle[]).map((styleOption) => {
+              const active = (orchestration.executionStyle ?? 'auto') === styleOption;
+              return (
+                <Pressable
+                  key={styleOption}
+                  accessibilityRole="button"
+                  onPress={() =>
+                    updateSettingsPersisted({
+                      codeOrchestration: { ...orchestration, executionStyle: styleOption },
+                    })
+                  }
+                  style={{
+                    minHeight: 44,
+                    justifyContent: 'center',
+                    paddingHorizontal: 12,
+                    borderRadius: 10,
+                    backgroundColor: active ? theme.accentSurface : theme.mutedPanel,
+                  }}
+                >
+                  <Text style={{ color: active ? theme.onAccentSurface : theme.text, fontSize: 12, fontWeight: '700', textTransform: 'capitalize' }}>
+                    {styleOption}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                updateSettingsPersisted({
+                  codeOrchestration: { ...orchestration, autoRun: !orchestration.autoRun },
+                })
+              }
+              style={{
+                minHeight: 44,
+                justifyContent: 'center',
+                paddingHorizontal: 12,
+                borderRadius: 10,
+                backgroundColor: orchestration.autoRun ? theme.accentSurface : theme.mutedPanel,
+              }}
+            >
+              <Text style={{ color: orchestration.autoRun ? theme.onAccentSurface : theme.text, fontSize: 12, fontWeight: '600' }}>
+                Auto-Run: {orchestration.autoRun ? 'On' : 'Off'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setWorkspaceOpen(true)}
+              style={{
+                minHeight: 44,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                paddingHorizontal: 12,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: theme.background,
+              }}
+            >
+              <FolderCode color={theme.text} size={15} />
+              <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
+                Files {vfsActiveFileCount} · {vfsPendingDiffCount}d
+              </Text>
+            </Pressable>
+          </ScrollView>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {(['architect', 'coder', 'reviewer'] as CodingRole[]).map((role) => {
+              const resolved = resolveCodingRoleModel(role, orchestration, orchestratorModels, model.id);
+              return (
+                <Pressable
+                  key={role}
+                  accessibilityRole="button"
+                  disabled={running}
+                  onPress={() => {
+                    setRolePickerTarget(role);
+                    setModelPickerOpen(true);
+                  }}
+                  style={{
+                    minHeight: 44,
+                    justifyContent: 'center',
+                    paddingHorizontal: 10,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    backgroundColor: theme.background,
+                  }}
+                >
+                  <Text style={{ color: theme.muted, fontSize: 10, fontWeight: '700', textTransform: 'uppercase' }}>
+                    {CODING_ROLE_METADATA[role].label}
+                  </Text>
+                  <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>
+                    {getShortModelName(resolved.model)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
+      {/* Model & Route Picker Modal */}
+      <Modal
+        visible={modelPickerOpen}
+        animationType="slide"
+        onRequestClose={() => {
+          setModelPickerOpen(false);
+          setRolePickerTarget(null);
+        }}
+      >
         <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16 }}>
-            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Choose model</Text>
-            <Pressable accessibilityRole="button" onPress={() => setModelPickerOpen(false)} style={{ padding: 12 }}>
-              <Text style={{ color: theme.text }}>Close</Text>
+            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>
+              {rolePickerTarget ? `Choose ${CODING_ROLE_METADATA[rolePickerTarget].label} Model` : 'Choose AI Model'}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setModelPickerOpen(false);
+                setRolePickerTarget(null);
+              }}
+              style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
+            >
+              <Text style={{ color: theme.text, fontWeight: '600' }}>Close</Text>
             </Pressable>
           </View>
           <FlatList
-            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 20, gap: 8 }}
-            data={[
-              ...(pickerModels.some((entry) => entry.routes?.length) ? [getModelById('cloud-auto')] : []),
-              ...pickerModels,
-            ]}
+            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8 }}
+            data={
+              rolePickerTarget
+                ? orchestratorModels.filter((m) => m.id !== 'cloud-auto')
+                : [
+                    ...(pickerModels.some((entry) => entry.routes?.length) ? [getModelById('cloud-auto')] : []),
+                    ...pickerModels,
+                  ]
+            }
+            ListHeaderComponent={
+              rolePickerTarget ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    updateSettingsPersisted({
+                      codeOrchestration: {
+                        ...orchestration,
+                        mode: 'custom',
+                        roles: { ...orchestration.roles, [rolePickerTarget]: null },
+                      },
+                    });
+                    setModelPickerOpen(false);
+                    setRolePickerTarget(null);
+                  }}
+                  style={{
+                    minHeight: 44,
+                    padding: 12,
+                    borderRadius: 12,
+                    backgroundColor: theme.panel,
+                    borderWidth: 1,
+                    borderColor: !orchestration.roles[rolePickerTarget] ? theme.accent : theme.border,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <Text style={{ color: theme.text, fontWeight: '600' }}>
+                    Automatic {CODING_ROLE_METADATA[rolePickerTarget].label} model
+                  </Text>
+                  {!orchestration.roles[rolePickerTarget] && <Check size={16} color={theme.accent} />}
+                </Pressable>
+              ) : null
+            }
             ListFooterComponent={unavailableModels.length ? (
               <View style={{ paddingVertical: 12, gap: 8 }}>
                 <Pressable accessibilityRole="button" accessibilityState={{ expanded: showUnavailableModels }}
@@ -695,25 +1301,95 @@ export default function MobileChatScreen() {
             keyExtractor={(entry) => entry.id}
             renderItem={({ item }) => {
               const overridden = isModelManuallyOverridden(item.id, settings.manualModelOverrides);
+              const costTier = getModelCostTier(item, settings.manualModelOverrides ?? []);
+              const incompatible = Boolean(rolePickerTarget && !supportsCodingRole(item, rolePickerTarget));
+              const uniqueRoutes = item.routes?.length
+                ? [...new Map<CloudProvider, ModelRoute>(item.routes.map((r) => [r.provider, r])).values()]
+                : [];
+              const preferredProv =
+                settings.preferredRoutes?.[normalizeModelId(item.id)] ??
+                (item.provider !== 'local' && item.provider !== 'demo' ? item.provider : undefined);
+              const isSelected = normalizeModelId(item.id) === normalizeModelId(activePickerModelId);
+
               return (
-                <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, gap: 6 }}>
-                  <Pressable accessibilityRole="button" accessibilityState={{ selected: item.id === model.id }}
+                <View
+                  style={{
+                    padding: 12,
+                    borderRadius: 12,
+                    backgroundColor: theme.panel,
+                    borderWidth: 1,
+                    borderColor: isSelected ? theme.accent : theme.border,
+                    gap: 8,
+                    opacity: incompatible ? 0.6 : 1,
+                  }}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    disabled={incompatible}
                     onPress={() => {
-                      setSelectedModelId(item.id);
+                      if (rolePickerTarget) {
+                        updateSettingsPersisted({
+                          codeOrchestration: {
+                            ...orchestration,
+                            mode: 'custom',
+                            roles: { ...orchestration.roles, [rolePickerTarget]: item.id },
+                          },
+                        });
+                      } else {
+                        setSelectedModelId(item.id);
+                        void persistConvSnapshot(messages, undefined, chatMode, item.id);
+                      }
                       setModelPickerOpen(false);
-                      void persistConvSnapshot(messages, undefined, chatMode, item.id);
+                      setRolePickerTarget(null);
                     }}
-                    style={{ minHeight: 44, justifyContent: 'center' }}>
-                    <Text style={{ color: theme.text, fontWeight: '600' }}>
-                      {item.label}{overridden ? ' (Manual Override)' : ''}
+                    style={{ minHeight: 44, justifyContent: 'center', gap: 2 }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>
+                        {item.label}{overridden ? ' (Manual Override)' : ''}
+                      </Text>
+                      {isSelected && <Check size={16} color={theme.accent} />}
+                    </View>
+                    <Text style={{ color: theme.muted, fontSize: 12 }}>
+                      {Math.round(item.contextWindow / 1000)}K ctx · {formatCostTierLabel(costTier)}
                     </Text>
-                    {item.routes?.length ? (
-                      <Text style={{ color: theme.muted }}>{item.routes.map((route) => PROVIDER_INFO[route.provider].name).join(' · ')}</Text>
-                    ) : null}
+                    {incompatible && (
+                      <Text style={{ color: '#F59E0B', fontSize: 12 }}>
+                        This coding role requires tool calling.
+                      </Text>
+                    )}
                     {item.routes?.some((route) => route.dataTerms) ? (
-                      <Text style={{ color: theme.muted }}>A free route may retain prompts for training.</Text>
+                      <Text style={{ color: theme.muted, fontSize: 12 }}>A free route may retain prompts for training.</Text>
                     ) : null}
                   </Pressable>
+
+                  {uniqueRoutes.length > 1 && (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 4, borderTopWidth: 1, borderTopColor: theme.border }}>
+                      {uniqueRoutes.map((route) => {
+                        const routeActive = (preferredProv ?? uniqueRoutes[0].provider) === route.provider;
+                        return (
+                          <Pressable
+                            key={route.provider}
+                            accessibilityRole="button"
+                            onPress={() => handleSelectPreferredRoute(item.id, route.provider)}
+                            style={{
+                              minHeight: 44,
+                              justifyContent: 'center',
+                              paddingHorizontal: 10,
+                              borderRadius: 8,
+                              backgroundColor: routeActive ? workspaceBlue : theme.mutedPanel,
+                            }}
+                          >
+                            <Text style={{ color: routeActive ? '#FFFFFF' : theme.text, fontSize: 11, fontWeight: '600' }}>
+                              {PROVIDER_INFO[route.provider].name}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
+
                   {overridden && (
                     <Pressable
                       accessibilityRole="button"
@@ -727,6 +1403,166 @@ export default function MobileChatScreen() {
               );
             }}
           />
+        </SafeAreaView>
+      </Modal>
+
+      {/* Mobile Code Workspace Modal */}
+      <Modal visible={workspaceOpen} animationType="slide" onRequestClose={() => setWorkspaceOpen(false)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Code Workspace</Text>
+            <Pressable accessibilityRole="button" onPress={() => setWorkspaceOpen(false)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
+              <Text style={{ color: theme.text, fontWeight: '600' }}>Close</Text>
+            </Pressable>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 6, padding: 12, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+            {([
+              { id: 'files', label: `Files (${vfsActiveFileCount})` },
+              { id: 'diffs', label: `Diffs & Undo (${vfsDiffs.length})` },
+              { id: 'trace', label: `Trace (${vfsTraces.length})` },
+            ] as const).map((t) => (
+              <Pressable
+                key={t.id}
+                onPress={() => setWorkspaceTab(t.id)}
+                style={{
+                  flex: 1,
+                  minHeight: 44,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  borderRadius: 10,
+                  backgroundColor: workspaceTab === t.id ? theme.accentSurface : theme.mutedPanel,
+                }}
+              >
+                <Text style={{ color: workspaceTab === t.id ? theme.onAccentSurface : theme.text, fontSize: 12, fontWeight: '700' }}>
+                  {t.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+            {workspaceTab === 'files' && (
+              vfsFiles.length === 0 ? (
+                <Text style={{ color: theme.muted, textAlign: 'center', paddingVertical: 24 }}>
+                  No workspace files yet. Run a coding task to inspect or edit files.
+                </Text>
+              ) : (
+                <>
+                  {vfsFiles.map((f) => (
+                    <Pressable
+                      key={f.path}
+                      onPress={() => setSelectedFilePath(f.path)}
+                      style={{
+                        minHeight: 44,
+                        padding: 12,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: activePreviewFile?.path === f.path ? theme.accent : theme.border,
+                        backgroundColor: theme.panel,
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{f.path}</Text>
+                      <Text style={{ color: theme.muted, fontSize: 12 }}>{f.status}</Text>
+                    </Pressable>
+                  ))}
+                  {activePreviewFile && (
+                    <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, gap: 6 }}>
+                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>{activePreviewFile.path}</Text>
+                      <Text style={{ color: theme.text, fontSize: 11, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' }}>
+                        {activePreviewFile.content || '// Empty'}
+                      </Text>
+                    </View>
+                  )}
+                </>
+              )
+            )}
+
+            {workspaceTab === 'diffs' && (
+              <>
+                {vfsCheckpoints.length > 0 && (
+                  <View style={{ gap: 8 }}>
+                    <Text style={{ color: theme.text, fontWeight: '700' }}>Checkpoints</Text>
+                    {vfsCheckpoints.map((cp) => (
+                      <View
+                        key={cp.id}
+                        style={{
+                          padding: 12,
+                          borderRadius: 12,
+                          backgroundColor: theme.panel,
+                          borderWidth: 1,
+                          borderColor: theme.border,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                        }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: theme.text, fontWeight: '600' }}>{cp.label}</Text>
+                          <Text style={{ color: theme.muted, fontSize: 11 }}>{Object.keys(cp.files).length} files</Text>
+                        </View>
+                        <Pressable
+                          disabled={running}
+                          onPress={() => void handleWorkspaceAction((vfs) => vfs.revertCheckpoint(cp.id))}
+                          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: theme.mutedPanel }}
+                        >
+                          <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12 }}>Undo</Text>
+                        </Pressable>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+                {vfsDiffs.length === 0 ? (
+                  <Text style={{ color: theme.muted, textAlign: 'center', paddingVertical: 24 }}>No pending diffs.</Text>
+                ) : (
+                  vfsDiffs.map((d) => (
+                    <View
+                      key={d.path}
+                      style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, gap: 8 }}
+                    >
+                      <Text style={{ color: theme.text, fontWeight: '700' }}>{d.path} · {d.status}</Text>
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <Pressable
+                          disabled={running || d.status === 'accepted'}
+                          onPress={() => void handleWorkspaceAction((vfs) => vfs.acceptDiff(d.path))}
+                          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#059669' }}
+                        >
+                          <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Accept</Text>
+                        </Pressable>
+                        <Pressable
+                          disabled={running}
+                          onPress={() => void handleWorkspaceAction((vfs) => vfs.rejectDiff(d.path))}
+                          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#DC2626' }}
+                        >
+                          <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Reject</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </>
+            )}
+
+            {workspaceTab === 'trace' && (
+              vfsTraces.length === 0 ? (
+                <Text style={{ color: theme.muted, textAlign: 'center', paddingVertical: 24 }}>No tool traces yet.</Text>
+              ) : (
+                vfsTraces.map((tr) => (
+                  <View key={tr.id} style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, gap: 4 }}>
+                    <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>
+                      {tr.resolvedToolName} · {tr.validationStatus} · {tr.durationMs}ms
+                    </Text>
+                    <Text style={{ color: tr.isError ? '#EF4444' : theme.muted, fontSize: 11 }}>
+                      {tr.outputPreview}
+                    </Text>
+                  </View>
+                ))
+              )
+            )}
+          </ScrollView>
         </SafeAreaView>
       </Modal>
 
@@ -757,6 +1593,15 @@ export default function MobileChatScreen() {
             return <Text selectable style={{ alignSelf: 'flex-end', maxWidth: '90%', backgroundColor: workspaceBlue,
               color: '#FFFFFF', padding: 12, borderRadius: 14, fontSize: 15, lineHeight: 22 }}>{item.content}</Text>;
           }
+          const plan = item.codingPlan;
+          const isPlanRunning = Boolean(
+            running &&
+              plan &&
+              (plan.phase === 'planning' || plan.phase === 'executing' || plan.phase === 'verifying' || plan.phase === 'reviewing')
+          );
+          const canResumePlan = Boolean(!running && plan && (plan.phase === 'paused' || plan.phase === 'failed'));
+          const failedTaskCount = plan?.tasks.filter((t) => t.status === 'failed').length ?? 0;
+
           return (
             <View style={{ backgroundColor: theme.panel, padding: 13, borderWidth: 1, borderColor: theme.border,
               borderRadius: 15, gap: 10 }}>
@@ -777,6 +1622,106 @@ export default function MobileChatScreen() {
                   {showReasoning === item.id && <ChatReply content={item.reasoning} theme={theme} />}
                 </View>
               )}
+
+              {plan && (
+                <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, gap: 10 }}>
+                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>
+                    {plan.phase.replace('_', ' ')} · {plan.tasks.filter((t) => t.status === 'completed').length}/{plan.tasks.length} tasks
+                  </Text>
+                  <Text style={{ color: theme.text, fontSize: 13 }}>{plan.summary}</Text>
+
+                  {plan.tasks.map((task, idx) => (
+                    <Text key={task.id} style={{ color: task.status === 'failed' ? '#EF4444' : theme.muted, fontSize: 12 }}>
+                      {idx + 1}. {task.title} ({task.status}){task.error ? ` — ${task.error}` : ''}
+                    </Text>
+                  ))}
+
+                  {(plan.phase === 'awaiting_approval' || plan.phase === 'paused' || plan.phase === 'failed') && !running && (
+                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <TextInput
+                        value={revisionDrafts[item.id] ?? ''}
+                        onChangeText={(txt) => setRevisionDrafts((prev) => ({ ...prev, [item.id]: txt }))}
+                        placeholder="Ask Architect to revise..."
+                        placeholderTextColor={theme.muted}
+                        style={{
+                          flex: 1,
+                          minHeight: 44,
+                          paddingHorizontal: 10,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: theme.border,
+                          color: theme.text,
+                          backgroundColor: theme.panel,
+                        }}
+                      />
+                      <Pressable
+                        disabled={!(revisionDrafts[item.id] ?? '').trim()}
+                        onPress={() => void handleRevisePlan(item.id, revisionDrafts[item.id] ?? '')}
+                        style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: theme.mutedPanel }}
+                      >
+                        <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12 }}>Revise</Text>
+                      </Pressable>
+                    </View>
+                  )}
+
+                  {plan.walkthrough && (
+                    <View style={{ padding: 10, borderRadius: 10, backgroundColor: theme.panel, gap: 4 }}>
+                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>Walkthrough & Verification</Text>
+                      <Text style={{ color: theme.muted, fontSize: 12 }}>{plan.walkthrough.summary}</Text>
+                      {plan.walkthrough.checksRun.map((chk, idx) => (
+                        <Text key={idx} style={{ color: chk.status === 'failed' ? '#EF4444' : theme.muted, fontSize: 11 }}>
+                          • {chk.name}: {chk.status.toUpperCase()}
+                        </Text>
+                      ))}
+                      {plan.walkthrough.reviewerNotes ? (
+                        <Text style={{ color: theme.muted, fontSize: 11 }}>Reviewer: {plan.walkthrough.reviewerNotes}</Text>
+                      ) : null}
+                    </View>
+                  )}
+
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {plan.phase === 'awaiting_approval' && !running && (
+                      <Pressable
+                        onPress={() => void handleRunCodingExecution(item.id, plan, 'fresh')}
+                        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: workspaceBlue }}
+                      >
+                        <Play size={14} color="#FFFFFF" />
+                        <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>Approve & Build</Text>
+                      </Pressable>
+                    )}
+                    {isPlanRunning && (
+                      <Pressable
+                        onPress={() => abortCtrl?.abort()}
+                        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#D97706' }}
+                      >
+                        <Pause size={14} color="#FFFFFF" />
+                        <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>Pause</Text>
+                      </Pressable>
+                    )}
+                    {canResumePlan && (
+                      <>
+                        <Pressable
+                          onPress={() => void handleRunCodingExecution(item.id, plan, 'resume')}
+                          style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: workspaceBlue }}
+                        >
+                          <Play size={14} color="#FFFFFF" />
+                          <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>Resume</Text>
+                        </Pressable>
+                        {failedTaskCount > 0 && (
+                          <Pressable
+                            onPress={() => void handleRunCodingExecution(item.id, plan, 'retry_failed')}
+                            style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: theme.mutedPanel }}
+                          >
+                            <RotateCcw size={14} color={theme.text} />
+                            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>Retry Failed</Text>
+                          </Pressable>
+                        )}
+                      </>
+                    )}
+                  </View>
+                </View>
+              )}
+
               {item.content && <ChatReply content={item.content} theme={theme} />}
               {item.error && <Text style={{ color: isDark ? '#fca5a5' : '#991b1b', lineHeight: 20 }}>{item.error}</Text>}
               {!item.content && !item.error && item.isStreaming && <Text style={{ color: theme.muted }}>Thinking…</Text>}

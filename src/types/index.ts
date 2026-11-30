@@ -54,6 +54,8 @@ export interface ModelRoute {
   expiresAt: number;
 }
 
+export type ModelCostTier = 'zero_cost' | 'free_tier_key' | 'paid_override';
+
 export interface ModelConfig {
   id: string;
   upstreamModelId?: string;
@@ -64,6 +66,7 @@ export interface ModelConfig {
   supportsThinkingLevel?: boolean;
   supportsReasoningEffort?: boolean;
   isFreeTier: boolean;
+  costTier?: ModelCostTier;
   routes?: ModelRoute[];
 }
 
@@ -409,10 +412,13 @@ export type CodeOrchestrationMode = 'custom' | 'single';
 
 export type CodeRoleAssignments = Record<CodingRole, string | null>;
 
+export type CodingExecutionStyle = 'auto' | 'fast' | 'plan';
+
 export interface CodeOrchestrationSettings {
   mode: CodeOrchestrationMode;
   roles: CodeRoleAssignments;
   autoRun: boolean;
+  executionStyle?: CodingExecutionStyle;
 }
 
 export type CodingPhase =
@@ -421,6 +427,8 @@ export type CodingPhase =
   | 'awaiting_approval'
   | 'executing'
   | 'verifying'
+  | 'reviewing'
+  | 'paused'
   | 'completed'
   | 'failed';
 
@@ -449,6 +457,7 @@ export interface CodingPlanTask {
   id: string;
   title: string;
   targetFiles: string[];
+  dependsOn?: string[];
   verificationCheck: string;
   status: CodingPlanTaskStatus;
   modelId?: string;
@@ -461,7 +470,7 @@ export interface CodingPlanTask {
 
 export interface CodingSubagentTrace {
   id: string;
-  phase: 'planning' | 'executing' | 'verifying';
+  phase: 'planning' | 'executing' | 'verifying' | 'reviewing';
   role: CodingRole;
   taskId?: string;
   modelId: string;
@@ -472,12 +481,40 @@ export interface CodingSubagentTrace {
   status: 'ok' | 'error' | 'fallback';
 }
 
+export interface CodingWalkthroughCheck {
+  name: string;
+  status: 'passed' | 'failed' | 'skipped';
+  detail: string;
+}
+
+export interface CodingWalkthroughFallback {
+  role: CodingRole;
+  fromModelId: string;
+  toModelId: string;
+  reason: string;
+}
+
+export interface CodingWalkthrough {
+  summary: string;
+  filesChanged: Array<{
+    path: string;
+    action: CodingPlanFileAction;
+    summary: string;
+  }>;
+  checksRun: CodingWalkthroughCheck[];
+  fallbacks: CodingWalkthroughFallback[];
+  reviewerNotes?: string;
+  unresolvedIssues: string[];
+  completedAt: number;
+}
+
 export interface CodingPlan {
   id: string;
   prompt: string;
   summary: string;
   phase: CodingPhase;
   autoRun: boolean;
+  executionStyle?: CodingExecutionStyle;
   requirements: CodingPlanRequirement[];
   fileManifest: CodingPlanFileItem[];
   tasks: CodingPlanTask[];
@@ -485,6 +522,8 @@ export interface CodingPlan {
   maxRepairAttempts: number;
   verificationErrors: string[];
   subagentTraces: CodingSubagentTrace[];
+  revisionHistory?: string[];
+  walkthrough?: CodingWalkthrough;
   createdAt: number;
   updatedAt: number;
 }
@@ -676,5 +715,6 @@ export interface AppSettings {
   onboardingCompleted: boolean;
   localModelToolsEnabled?: boolean;
   manualModelOverrides?: string[];
+  preferredRoutes?: Record<string, CloudProvider>;
   codeOrchestration?: CodeOrchestrationSettings;
 }

@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import { PRO_WORK_MCP_TEMPLATES } from '@core/config/connectors';
 import {
   connectAndInspectServer,
   disconnectMcpServer,
@@ -24,6 +25,7 @@ export default function MobileServersScreen() {
   const theme = useWorkspaceTheme();
   const params = useLocalSearchParams<{ addUrl?: string; addName?: string; addAuthType?: string }>();
   const [servers, setServers] = useState<McpServerConfig[]>([]);
+  const [expandedToolsFor, setExpandedToolsFor] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
   const [newName, setNewName] = useState('');
   const [newUrl, setNewUrl] = useState('');
@@ -33,6 +35,7 @@ export default function MobileServersScreen() {
   useEffect(() => {
     void loadMobilePrefs().then((prefs) => {
       setServers(prefs.servers);
+      if (prefs.servers[0]) setExpandedToolsFor(prefs.servers[0].id);
     });
   }, []);
 
@@ -71,13 +74,20 @@ export default function MobileServersScreen() {
               latencyMs: res.latencyMs,
               lastPingAt: now,
               lastConnectedAt: now,
+              lastError: undefined,
             }
           : s
       );
       await persistServers(next);
+      setExpandedToolsFor(srv.id);
       setStatusMsg(`Connected to ${srv.name}: ${res.tools.length} tools (${res.latencyMs}ms)`);
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Connection failed');
+      const msg = err instanceof Error ? err.message : 'Connection failed';
+      const next = servers.map((s) =>
+        s.id === srv.id ? { ...s, status: 'error' as const, lastError: msg } : s
+      );
+      await persistServers(next);
+      setStatusMsg(`${msg} Check HTTPS URL and token/OAuth credentials.`);
     }
   };
 
@@ -114,6 +124,17 @@ export default function MobileServersScreen() {
     await persistServers(next);
   };
 
+  const handleToggleTool = async (srvId: string, toolName: string) => {
+    const next = servers.map((s) => {
+      if (s.id !== srvId) return s;
+      const disabled = s.disabledTools.includes(toolName)
+        ? s.disabledTools.filter((t) => t !== toolName)
+        : [...s.disabledTools, toolName];
+      return { ...s, disabledTools: disabled };
+    });
+    await persistServers(next);
+  };
+
   const handleAddServer = async () => {
     const name = newName.trim();
     const url = newUrl.trim();
@@ -144,16 +165,49 @@ export default function MobileServersScreen() {
     setNewName('');
     setNewUrl('');
     setNewBearer('');
-    setStatusMsg(`Added ${name}. Tap Test Connection to discover tools.`);
+    setStatusMsg(`Added ${name}. Tap Test Connection to inspect tools.`);
   };
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView contentContainerStyle={{ padding: 20, gap: 12 }}>
-        <WorkspaceHeading title="MCP Servers" subtitle="Connect and manage remote MCP tools." />
+        <WorkspaceHeading title="MCP Servers" subtitle="Connect remote HTTPS MCP tools and review read/write safety." />
         {statusMsg ? (
           <Text style={{ color: theme.accent, fontSize: 13 }}>{statusMsg}</Text>
         ) : null}
+
+        <WorkspaceCard>
+          <Text style={{ fontSize: 14, fontWeight: '600', color: theme.text }}>
+            Starter Templates
+          </Text>
+          <Text style={{ fontSize: 12, color: theme.muted }}>
+            Tap a preset to prefill official HTTPS MCP settings. Workspace Sandbox is already active below.
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {PRO_WORK_MCP_TEMPLATES.map((tpl) => (
+              <Pressable
+                key={tpl.presetId}
+                onPress={() => {
+                  setNewName(tpl.name);
+                  setNewUrl(tpl.defaultUrl);
+                  setNewAuthType(tpl.defaultAuthType);
+                  setStatusMsg(`Prefilled ${tpl.name} template. Add token if needed and tap Add Server.`);
+                }}
+                style={{
+                  minHeight: 44,
+                  justifyContent: 'center',
+                  paddingHorizontal: 12,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                  backgroundColor: theme.background,
+                }}
+              >
+                <Text style={{ color: theme.text, fontSize: 12, fontWeight: '600' }}>{tpl.name}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </WorkspaceCard>
 
         <WorkspaceCard>
           <Text style={{ fontSize: 14, fontWeight: '600', color: theme.text }}>
@@ -217,68 +271,130 @@ export default function MobileServersScreen() {
           </Pressable>
         </WorkspaceCard>
 
-        {servers.map((srv) => (
-          <View
-            key={srv.id}
-            style={{
-              padding: 16,
-              borderRadius: 16,
-              backgroundColor: theme.panel,
-              borderWidth: 1,
-              borderColor: theme.border,
-              gap: 8,
-            }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <Text style={{ fontSize: 16, fontWeight: '600', color: theme.text, flex: 1 }}>
-                {srv.name}
+        {servers.map((srv) => {
+          const expanded = expandedToolsFor === srv.id;
+          return (
+            <View
+              key={srv.id}
+              style={{
+                padding: 16,
+                borderRadius: 16,
+                backgroundColor: theme.panel,
+                borderWidth: 1,
+                borderColor: theme.border,
+                gap: 8,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <Text style={{ fontSize: 16, fontWeight: '600', color: theme.text, flex: 1 }}>
+                  {srv.name}
+                </Text>
+                <Switch
+                  accessibilityLabel={`Enable ${srv.name}`}
+                  value={srv.enabled}
+                  onValueChange={(v) => void handleToggleEnabled(srv, v)}
+                />
+              </View>
+              <Text style={{ fontSize: 13, color: theme.muted }}>{srv.url}</Text>
+              <Text style={{ fontSize: 12, fontWeight: '600', color: theme.accent }}>
+                {srv.status} · {srv.tools.length - srv.disabledTools.length}/{srv.tools.length} tools
+                {srv.protocolVersion ? ` · ${srv.protocolVersion}` : ''}
+                {typeof srv.latencyMs === 'number' && srv.status === 'connected' ? ` · ${srv.latencyMs}ms` : ''}
               </Text>
-              <Switch
-                accessibilityLabel={`Enable ${srv.name}`}
-                value={srv.enabled}
-                onValueChange={(v) => void handleToggleEnabled(srv, v)}
-              />
-            </View>
-            <Text style={{ fontSize: 13, color: theme.muted }}>{srv.url}</Text>
-            <Text style={{ fontSize: 12, fontWeight: '600', color: theme.accent }}>
-              {srv.status} · {srv.tools.length} tools
-              {srv.protocolVersion ? ` · ${srv.protocolVersion}` : ''}
-              {typeof srv.latencyMs === 'number' && srv.status === 'connected' ? ` · ${srv.latencyMs}ms` : ''}
-            </Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              <Pressable
-                onPress={() => void handleTest(srv)}
-                style={{ minHeight: 44, justifyContent: 'center', backgroundColor: workspaceBlue, paddingHorizontal: 14, borderRadius: 10 }}
-              >
-                <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Test Connection</Text>
-              </Pressable>
-              {srv.status === 'connected' && (
-                <>
-                  <Pressable
-                    onPress={() => void handlePing(srv)}
-                    style={{ minHeight: 44, justifyContent: 'center', backgroundColor: '#0EA5E9', paddingHorizontal: 14, borderRadius: 10 }}
-                  >
-                    <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Ping</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void handleDisconnect(srv)}
-                    style={{ minHeight: 44, justifyContent: 'center', backgroundColor: '#475569', paddingHorizontal: 14, borderRadius: 10 }}
-                  >
-                    <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Disconnect</Text>
-                  </Pressable>
-                </>
-              )}
-              {srv.authType === 'oauth_pkce' && (
+              {srv.lastError ? (
+                <Text style={{ fontSize: 12, color: '#EF4444' }}>
+                  {srv.lastError} — Verify HTTPS URL and credentials, then tap Test Connection.
+                </Text>
+              ) : null}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 <Pressable
-                  onPress={() => void runExpoOAuthPkceFlow({ serverUrl: srv.url })}
-                  style={{ minHeight: 44, justifyContent: 'center', backgroundColor: '#0F172A', paddingHorizontal: 14, borderRadius: 10 }}
+                  onPress={() => void handleTest(srv)}
+                  style={{ minHeight: 44, justifyContent: 'center', backgroundColor: workspaceBlue, paddingHorizontal: 14, borderRadius: 10 }}
                 >
-                  <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>OAuth Sign-In</Text>
+                  <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Test Connection</Text>
                 </Pressable>
+                <Pressable
+                  onPress={() => setExpandedToolsFor(expanded ? null : srv.id)}
+                  style={{ minHeight: 44, justifyContent: 'center', backgroundColor: theme.mutedPanel, paddingHorizontal: 14, borderRadius: 10 }}
+                >
+                  <Text style={{ color: theme.text, fontWeight: '600' }}>
+                    {expanded ? 'Hide Tools' : `Tools (${srv.tools.length})`}
+                  </Text>
+                </Pressable>
+                {srv.status === 'connected' && (
+                  <>
+                    <Pressable
+                      onPress={() => void handlePing(srv)}
+                      style={{ minHeight: 44, justifyContent: 'center', backgroundColor: '#0EA5E9', paddingHorizontal: 14, borderRadius: 10 }}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Ping</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => void handleDisconnect(srv)}
+                      style={{ minHeight: 44, justifyContent: 'center', backgroundColor: '#475569', paddingHorizontal: 14, borderRadius: 10 }}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Disconnect</Text>
+                    </Pressable>
+                  </>
+                )}
+                {srv.authType === 'oauth_pkce' && (
+                  <Pressable
+                    onPress={() => void runExpoOAuthPkceFlow({ serverUrl: srv.url })}
+                    style={{ minHeight: 44, justifyContent: 'center', backgroundColor: '#0F172A', paddingHorizontal: 14, borderRadius: 10 }}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>OAuth Sign-In</Text>
+                  </Pressable>
+                )}
+              </View>
+
+              {expanded && (
+                <View style={{ paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.border, gap: 6 }}>
+                  <Text style={{ fontSize: 11, color: theme.muted }}>
+                    Read-only tools run automatically · Write actions pause for approval
+                  </Text>
+                  {srv.tools.length === 0 ? (
+                    <Text style={{ fontSize: 12, color: theme.muted }}>
+                      Tap Test Connection to preview discovered tools.
+                    </Text>
+                  ) : (
+                    srv.tools.map((tool) => {
+                      const enabled = !srv.disabledTools.includes(tool.name);
+                      const readOnly = tool.annotations?.readOnlyHint === true;
+                      return (
+                        <View
+                          key={tool.name}
+                          style={{
+                            padding: 10,
+                            borderRadius: 10,
+                            backgroundColor: theme.background,
+                            borderWidth: 1,
+                            borderColor: theme.border,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                          }}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ fontSize: 13, fontWeight: '600', color: theme.text }}>{tool.name}</Text>
+                            <Text style={{ fontSize: 11, color: readOnly ? '#10B981' : '#F59E0B' }}>
+                              {readOnly ? 'Read-only (auto-runs)' : 'Write approval required'}
+                            </Text>
+                          </View>
+                          <Switch
+                            accessibilityLabel={`Toggle tool ${tool.name}`}
+                            value={enabled}
+                            onValueChange={() => void handleToggleTool(srv.id, tool.name)}
+                          />
+                        </View>
+                      );
+                    })
+                  )}
+                </View>
               )}
             </View>
-          </View>
-        ))}
+          );
+        })}
       </ScrollView>
     </SafeAreaView>
   );

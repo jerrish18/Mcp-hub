@@ -508,7 +508,9 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
       throw new Error(`${PROVIDER_INFO[model.provider].name} stopped generating. Any received source is kept below.`);
     }
     if (choice?.finish_reason === 'length') {
-      throw new Error('The model reached its output limit. Try a model with a larger output limit or generate the project in smaller parts.');
+      const reason = 'The model reached its output limit. Any received text is kept below—say "continue" or use a larger-context model.';
+      onEvent({ type: 'truncated', reason });
+      throw new Error(reason);
     }
     if (choice?.finish_reason === 'content_filter' && !emittedText && !hasToolCalls) {
       throw new Error(`${PROVIDER_INFO[model.provider].name} blocked the response due to a content filter.`);
@@ -523,6 +525,28 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
 
   const toolSlots: Array<{ id: string; explicitId?: string; name: string; rawArgs: string }> = [];
   const indexToSlot = new Map<number, number>();
+
+  const emitAccumulatedTools = () => {
+    if ((model.provider === 'local' && !req.allowLocalTools) || toolSlots.length === 0) return;
+    const calls: LlmToolCall[] = toolSlots.map((v) => {
+      const trimmedArgs = v.rawArgs.trim();
+      let parsedArguments: Record<string, unknown> | undefined;
+      let parseError: string | undefined;
+      try {
+        parsedArguments = trimmedArgs ? (JSON.parse(trimmedArgs) as Record<string, unknown>) : {};
+      } catch (e) {
+        parseError = e instanceof Error ? e.message : 'Malformed JSON tool arguments';
+      }
+      return {
+        id: v.id,
+        name: v.name.trim(),
+        rawArguments: trimmedArgs,
+        parsedArguments,
+        parseError,
+      };
+    });
+    onEvent({ type: 'tool_calls', calls });
+  };
 
   let finished = false;
   const readable = streamSseData(res.body, () => { finished = true; });
@@ -600,7 +624,10 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
       }
       if (choice?.finish_reason === 'length') {
         thinkParser.flush();
-        throw new Error('The model reached its output limit. Try a model with a larger output limit or generate the project in smaller parts.');
+        emitAccumulatedTools();
+        const reason = 'The model reached its output limit. Partial output is preserved—ask to continue or pick a model with a higher output limit.';
+        onEvent({ type: 'truncated', reason });
+        throw new Error(reason);
       }
       if (choice?.finish_reason === 'content_filter') {
         thinkParser.flush();
@@ -620,25 +647,6 @@ export async function streamOpenAiCompatibleCompletion(req: StreamCompletionRequ
     throw new ModelUnavailableError(`${PROVIDER_INFO[model.provider].name} ended the response before completion. Any received source is kept.`);
   }
 
-  if ((model.provider !== 'local' || req.allowLocalTools) && toolSlots.length > 0) {
-    const calls: LlmToolCall[] = toolSlots.map((v) => {
-      const trimmedArgs = v.rawArgs.trim();
-      let parsedArguments: Record<string, unknown> | undefined;
-      let parseError: string | undefined;
-      try {
-        parsedArguments = trimmedArgs ? (JSON.parse(trimmedArgs) as Record<string, unknown>) : {};
-      } catch (e) {
-        parseError = e instanceof Error ? e.message : 'Malformed JSON tool arguments';
-      }
-      return {
-        id: v.id,
-        name: v.name.trim(),
-        rawArguments: trimmedArgs,
-        parsedArguments,
-        parseError,
-      };
-    });
-    onEvent({ type: 'tool_calls', calls });
-  }
+  emitAccumulatedTools();
   onEvent({ type: 'done' });
 }

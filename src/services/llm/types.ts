@@ -52,6 +52,7 @@ export type LlmStreamEvent =
   | { type: 'reasoning_delta'; delta: string }
   | { type: 'tool_calls'; calls: LlmToolCall[] }
   | { type: 'citations'; citations: GroundingCitation[] }
+  | { type: 'truncated'; reason: string }
   | { type: 'done' };
 
 export interface StreamCompletionRequest {

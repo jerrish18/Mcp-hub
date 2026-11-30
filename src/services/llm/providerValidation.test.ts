@@ -11,12 +11,15 @@ import {
   classifyProviderFailure,
   dispatchStreamCompletion,
   getAvailableModels,
+  getFallbackModelCandidates,
+  getModelCostTier,
   getUnavailableCatalogModelsWithDetails,
   streamWithRateLimitFallback,
   syncLiveProviderModels,
   testModelConnection,
   validateAllConfiguredProviderKeys,
 } from './provider';
+import { runAgentLoop } from './agentLoop';
 import { ModelUnavailableError, ProviderAuthError, RateLimitError, type LlmStreamEvent } from './types';
 import { validateProviderKey } from './freeRegistry';
 
@@ -691,4 +694,190 @@ test('validateAllConfiguredProviderKeys skips non-chat models and openaiCompatib
     fetchFn,
   });
 });
+
+test('preferredRoutes prioritizes user-selected provider route and falls back to alternate verified route', async () => {
+  const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
+  const keys = { openrouter: 'or-fixture', nvidia: 'nvapi-fixture' };
+  const fetchFn: typeof fetch = async (_url, init) => {
+    if (!init?.method || init.method === 'GET') {
+      return Response.json({
+        data: [{ id: `${modelId}:free`, pricing: { prompt: '0', completion: '0' }, isFree: true }],
+      });
+    }
+    return new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n');
+  };
+
+  const { models } = await syncLiveProviderModels(keys, fetchFn);
+  const candidatesDefault = getFallbackModelCandidates(modelId, keys, models);
+  assert.ok(candidatesDefault.length >= 2);
+  assert.equal(candidatesDefault[0].provider, 'kilo');
+
+  const candidatesPreferred = getFallbackModelCandidates(modelId, keys, models, {
+    preferredRoutes: { [modelId]: 'openrouter' },
+  });
+  assert.equal(candidatesPreferred[0].provider, 'openrouter');
+  assert.equal(candidatesPreferred[1].provider, 'kilo');
+});
+
+test('getModelCostTier distinguishes zero_cost, free_tier_key, and paid_override accurately', () => {
+  assert.equal(getModelCostTier(getModelById('demo-sandbox')), 'zero_cost');
+  assert.equal(getModelCostTier(getModelById('gemini-4-hydrogen')), 'free_tier_key');
+  assert.equal(getModelCostTier(getModelById('openai/gpt-oss-120b')), 'free_tier_key');
+  assert.equal(getModelCostTier(getModelById('qwen/qwen3.7-plus:free')), 'paid_override');
+  assert.equal(
+    getModelCostTier({
+      id: 'reflection/beam',
+      provider: 'kilo',
+      label: 'Beam',
+      description: 'Verified free route',
+      contextWindow: 128_000,
+      isFreeTier: true,
+      routes: [
+        {
+          provider: 'kilo',
+          modelId: 'reflection/beam-free',
+          contextWindow: 128_000,
+          tools: true,
+          images: false,
+          reasoning: true,
+          checkedAt: Date.now(),
+          expiresAt: Date.now() + 60_000,
+        },
+      ],
+    }),
+    'zero_cost'
+  );
+});
+
+test('runAgentLoop preserves partial streamed output when OpenAI or Gemini terminates with MAX_TOKENS / length', async () => {
+  const truncatedFetch: typeof fetch = async (url) => {
+    if (String(url).includes('generativelanguage.googleapis.com')) {
+      return new Response(
+        'data: {"candidates":[{"content":{"parts":[{"text":"Partial Gemini chunk"}]},"finishReason":"MAX_TOKENS"}]}\n\n',
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+      );
+    }
+    return new Response(
+      'data: {"choices":[{"delta":{"content":"Partial OpenAI chunk"},"finish_reason":"length"}]}\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+    );
+  };
+
+  const openAiRes = await runAgentLoop({
+    agent: {
+      id: 'a1',
+      name: 'Agent',
+      icon: 'terminal',
+      description: '',
+      systemPrompt: 'Sys',
+      defaultModelId: 'openai/gpt-oss-120b',
+      defaultEffort: 'low',
+      defaultChatMode: 'professional',
+      studyInstructions: '',
+      allowedServerIds: null,
+      allowedToolNames: null,
+      isBuiltIn: false,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    modelId: 'openai/gpt-oss-120b',
+    effort: 'low',
+    keys: { groq: 'gsk-test' },
+    dynamicModels: [
+      {
+        id: 'openai/gpt-oss-120b',
+        provider: 'groq',
+        label: 'GPT OSS 120B',
+        description: '',
+        contextWindow: 128_000,
+        isFreeTier: true,
+      },
+    ],
+    manualModelOverrides: ['openai/gpt-oss-120b'],
+    routeFixture: () => [
+      {
+        id: 'openai/gpt-oss-120b',
+        provider: 'groq',
+        label: 'GPT OSS 120B',
+        description: '',
+        contextWindow: 128_000,
+        isFreeTier: true,
+      },
+    ],
+    servers: [],
+    history: [{ role: 'user', text: 'Write long text' }],
+    maxSteps: 3,
+    confirmBeforeWrite: true,
+    alwaysAllowedTools: [],
+    signal: new AbortController().signal,
+    fetchFn: truncatedFetch,
+    callbacks: {
+      onTextDelta: () => {},
+      onReasoningDelta: () => {},
+      onToolCallsUpdated: () => {},
+      onFallbackNotice: () => {},
+      requestApproval: async () => 'approve',
+      onAlwaysAllowTool: () => {},
+      getServerSecrets: async () => ({}),
+      saveServerSecrets: async () => {},
+    },
+  });
+
+  assert.equal(openAiRes.truncated, true);
+  assert.ok(openAiRes.finalText.includes('Partial OpenAI chunk'));
+  assert.ok(openAiRes.finalText.includes('truncated'));
+
+  const geminiRes = await runAgentLoop({
+    agent: {
+      id: 'a1',
+      name: 'Agent',
+      icon: 'terminal',
+      description: '',
+      systemPrompt: 'Sys',
+      defaultModelId: 'gemini-4-hydrogen',
+      defaultEffort: 'low',
+      defaultChatMode: 'professional',
+      studyInstructions: '',
+      allowedServerIds: null,
+      allowedToolNames: null,
+      isBuiltIn: false,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    modelId: 'gemini-4-hydrogen',
+    effort: 'low',
+    keys: { gemini: 'AIzaTest' },
+    routeFixture: () => [
+      {
+        id: 'gemini-4-hydrogen',
+        provider: 'gemini',
+        label: 'Gemini 4 Flash',
+        description: '',
+        contextWindow: 1_000_000,
+        isFreeTier: true,
+      },
+    ],
+    servers: [],
+    history: [{ role: 'user', text: 'Write long text' }],
+    maxSteps: 3,
+    confirmBeforeWrite: true,
+    alwaysAllowedTools: [],
+    signal: new AbortController().signal,
+    fetchFn: truncatedFetch,
+    callbacks: {
+      onTextDelta: () => {},
+      onReasoningDelta: () => {},
+      onToolCallsUpdated: () => {},
+      onFallbackNotice: () => {},
+      requestApproval: async () => 'approve',
+      onAlwaysAllowTool: () => {},
+      getServerSecrets: async () => ({}),
+      saveServerSecrets: async () => {},
+    },
+  });
+
+  assert.equal(geminiRes.truncated, true);
+  assert.ok(geminiRes.finalText.includes('Partial Gemini chunk'));
+});
+
 

@@ -402,7 +402,15 @@ export async function streamGeminiCompletion(req: StreamCompletionRequest): Prom
       }
     }
     if (candidate?.finishReason === 'MAX_TOKENS') {
-      throw new Error('The model reached its output limit. Try a model with a larger output limit or generate the project in smaller parts.');
+      if (collectedCitations.size > 0) {
+        onEvent({ type: 'citations', citations: Array.from(collectedCitations.values()) });
+      }
+      if (collectedCalls.length > 0) {
+        onEvent({ type: 'tool_calls', calls: collectedCalls });
+      }
+      const reason = 'The model reached its output limit. Partial output is preserved—ask to continue or try a larger output limit.';
+      onEvent({ type: 'truncated', reason });
+      throw new Error(reason);
     }
     if (
       (candidate?.finishReason === 'SAFETY' ||

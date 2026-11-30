@@ -428,11 +428,18 @@ export interface VfsOperationResult {
   code?: string;
 }
 
+export interface WorkspaceVerificationCheck {
+  name: string;
+  status: 'passed' | 'failed';
+  detail: string;
+}
+
 export interface WorkspaceVerificationResult {
   ok: boolean;
   errors: string[];
   warnings: string[];
   checkedFiles: string[];
+  checksRun?: WorkspaceVerificationCheck[];
 }
 
 export class WorkspaceVfs {
@@ -968,11 +975,47 @@ export class WorkspaceVfs {
       }
     }
 
+    const checksRun: WorkspaceVerificationCheck[] = [];
+    const jsErrors = errors.filter((e) => e.includes('JavaScript syntax') || e.includes('alert()'));
+    const htmlErrors = errors.filter((e) => e.includes('HTML') || e.includes('Referenced local asset') || e.includes('<script>'));
+    const cssErrors = errors.filter((e) => e.includes('CSS'));
+    const jsonErrors = errors.filter((e) => e.includes('Invalid JSON'));
+
+    if (filesToCheck.some((f) => f.language === 'html')) {
+      checksRun.push({
+        name: 'HTML tags & asset references',
+        status: htmlErrors.length === 0 ? 'passed' : 'failed',
+        detail: htmlErrors[0] ?? 'Balanced script tags and all local assets resolved.',
+      });
+    }
+    if (filesToCheck.some((f) => f.language === 'javascript' || f.language === 'jsx')) {
+      checksRun.push({
+        name: 'JavaScript syntax & dialog safety',
+        status: jsErrors.length === 0 ? 'passed' : 'failed',
+        detail: jsErrors[0] ?? 'Parsed syntax cleanly with no blocking alert/confirm calls.',
+      });
+    }
+    if (filesToCheck.some((f) => f.language === 'css')) {
+      checksRun.push({
+        name: 'CSS brace & stylesheet integrity',
+        status: cssErrors.length === 0 ? 'passed' : 'failed',
+        detail: cssErrors[0] ?? 'Balanced curly braces across stylesheets.',
+      });
+    }
+    if (filesToCheck.some((f) => f.language === 'json')) {
+      checksRun.push({
+        name: 'JSON schema parsing',
+        status: jsonErrors.length === 0 ? 'passed' : 'failed',
+        detail: jsonErrors[0] ?? 'All JSON files parsed without syntax errors.',
+      });
+    }
+
     return {
       ok: errors.length === 0,
       errors,
       warnings,
       checkedFiles: filesToCheck.map((f) => f.path),
+      checksRun,
     };
   }
 
@@ -1359,4 +1402,20 @@ export function buildWorkspaceArtifactAppJson(
     null,
     2
   );
+}
+
+export function summarizeWorkspaceDiffs(
+  diffs: Record<string, WorkspaceDiffEntry>
+): Array<{ path: string; action: CodingPlanFileAction; linesAdded: number; linesRemoved: number }> {
+  return Object.values(diffs)
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .map((diff) => {
+      const lines = computeLineDiff(diff.before, diff.after, 500);
+      return {
+        path: diff.path,
+        action: diff.action,
+        linesAdded: lines.filter((l) => l.kind === 'added').length,
+        linesRemoved: lines.filter((l) => l.kind === 'removed').length,
+      };
+    });
 }

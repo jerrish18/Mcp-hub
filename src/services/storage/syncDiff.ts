@@ -178,6 +178,10 @@ function sanitizeCodingPlan(plan?: CodingPlan | null): CodingPlan | undefined {
     ...plan,
     prompt: String(plan.prompt ?? '').slice(0, 8000),
     summary: String(plan.summary ?? '').slice(0, 2000),
+    executionStyle:
+      plan.executionStyle === 'fast' || plan.executionStyle === 'plan'
+        ? plan.executionStyle
+        : 'auto',
     requirements: (plan.requirements ?? []).slice(0, 30).map((r) => ({
       id: String(r.id ?? ''),
       text: String(r.text ?? '').slice(0, 400),
@@ -192,12 +196,44 @@ function sanitizeCodingPlan(plan?: CodingPlan | null): CodingPlan | undefined {
       ...t,
       title: String(t.title ?? '').slice(0, 240),
       targetFiles: (t.targetFiles ?? []).slice(0, 20),
+      dependsOn: Array.isArray(t.dependsOn)
+        ? t.dependsOn.filter((id): id is string => typeof id === 'string' && Boolean(id.trim())).slice(0, 20)
+        : undefined,
       verificationCheck: String(t.verificationCheck ?? '').slice(0, 240),
       error: t.error ? String(t.error).slice(0, 500) : undefined,
       fallbackNote: t.fallbackNote ? String(t.fallbackNote).slice(0, 300) : undefined,
     })),
     verificationErrors: (plan.verificationErrors ?? []).slice(0, 25).map((e) => String(e).slice(0, 500)),
     subagentTraces: (plan.subagentTraces ?? []).slice(-30),
+    revisionHistory: Array.isArray(plan.revisionHistory)
+      ? plan.revisionHistory.slice(-10).map((r) => String(r).slice(0, 400))
+      : undefined,
+    walkthrough: plan.walkthrough
+      ? stripUndefined({
+          summary: String(plan.walkthrough.summary ?? '').slice(0, 1500),
+          filesChanged: (plan.walkthrough.filesChanged ?? []).slice(0, 40).map((fc) => ({
+            path: String(fc.path ?? '').slice(0, 200),
+            action: fc.action,
+            summary: String(fc.summary ?? '').slice(0, 300),
+          })),
+          checksRun: (plan.walkthrough.checksRun ?? []).slice(0, 20).map((chk) => ({
+            name: String(chk.name ?? '').slice(0, 120),
+            status: chk.status,
+            detail: String(chk.detail ?? '').slice(0, 300),
+          })),
+          fallbacks: (plan.walkthrough.fallbacks ?? []).slice(0, 15).map((fb) => ({
+            role: fb.role,
+            fromModelId: String(fb.fromModelId ?? '').slice(0, 120),
+            toModelId: String(fb.toModelId ?? '').slice(0, 120),
+            reason: String(fb.reason ?? '').slice(0, 240),
+          })),
+          reviewerNotes: plan.walkthrough.reviewerNotes
+            ? String(plan.walkthrough.reviewerNotes).slice(0, 1000)
+            : undefined,
+          unresolvedIssues: (plan.walkthrough.unresolvedIssues ?? []).slice(0, 20).map((u) => String(u).slice(0, 300)),
+          completedAt: Number(plan.walkthrough.completedAt) || Date.now(),
+        })
+      : undefined,
   });
 }
 
@@ -301,9 +337,11 @@ export function sanitizeConversationForSync(conv: Conversation): Conversation {
     chatMode,
     knowledgeSource,
     studyInstructions: String(conv.studyInstructions ?? '').slice(0, 4000),
-    projectId: conv.projectId ? String(conv.projectId).slice(0, 128) : undefined,
+    projectId: conv.projectId && String(conv.projectId).trim() ? String(conv.projectId).trim().slice(0, 128) : undefined,
     forkedFrom,
     codingSession: sanitizeCodingSession(conv.codingSession),
+    createdAt: Number.isFinite(conv.createdAt) && conv.createdAt > 0 ? conv.createdAt : Date.now(),
+    updatedAt: Number.isFinite(conv.updatedAt) && conv.updatedAt > 0 ? conv.updatedAt : Date.now(),
     messages: (conv.messages ?? []).slice(-150).map((m) =>
       stripUndefined({
         ...m,
@@ -463,7 +501,10 @@ export function computeDirtySyncPlan(
         : null;
 
   const dirtyConversations: DirtySyncPlan['dirtyConversations'] = [];
+  const seenConvIds = new Set<string>();
   for (const conv of cleanPayload.conversations) {
+    if (seenConvIds.has(conv.id)) continue;
+    seenConvIds.add(conv.id);
     const signature = computeConversationSignature(conv);
     const prevSig = baseline.convSignatures.get(conv.id);
     if (prevSig === undefined) {
@@ -474,7 +515,10 @@ export function computeDirtySyncPlan(
   }
 
   const dirtyNotes: DirtySyncPlan['dirtyNotes'] = [];
+  const seenNoteIds = new Set<string>();
   for (const note of cleanPayload.savedStudyNotes) {
+    if (seenNoteIds.has(note.id)) continue;
+    seenNoteIds.add(note.id);
     const signature = computeStudyNoteSignature(note);
     const prevSig = baseline.noteSignatures.get(note.id);
     if (prevSig === undefined) {

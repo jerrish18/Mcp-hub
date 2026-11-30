@@ -407,7 +407,8 @@ export async function fetchRemoteWorkspace(
 interface BatchWriteItem {
   op: 'create' | 'update';
   ref: DocumentReference;
-  data: Record<string, unknown>;
+  createData: Record<string, unknown>;
+  updateData: Record<string, unknown>;
   onCommitted: () => void;
 }
 
@@ -479,10 +480,8 @@ export async function pushRemoteWorkspace(
     writeItems.push({
       op: plan.stateOp,
       ref: stateRef,
-      data:
-        plan.stateOp === 'create'
-          ? { ownerId: uid, ...sharedStateFields, createdAt: serverTimestamp() }
-          : sharedStateFields,
+      createData: { ownerId: uid, ...sharedStateFields, createdAt: serverTimestamp() },
+      updateData: sharedStateFields,
       onCommitted: () => {
         baseline.stateExists = true;
         baseline.stateSignature = plan.stateSignature;
@@ -515,16 +514,14 @@ export async function pushRemoteWorkspace(
     writeItems.push({
       op: item.op,
       ref: convRef,
-      data:
-        item.op === 'create'
-          ? {
-              ownerId: uid,
-              id: conv.id,
-              ...mutableFields,
-              clientCreatedAt,
-              createdAt: serverTimestamp(),
-            }
-          : mutableFields,
+      createData: {
+        ownerId: uid,
+        id: conv.id,
+        ...mutableFields,
+        clientCreatedAt,
+        createdAt: serverTimestamp(),
+      },
+      updateData: mutableFields,
       onCommitted: () => {
         baseline.convSignatures.set(conv.id, item.signature);
       },
@@ -541,35 +538,37 @@ export async function pushRemoteWorkspace(
       content: note.content,
       updatedAt: serverTimestamp(),
     };
-    if (note.modelLabel) mutableFields.modelLabel = note.modelLabel;
-    if (note.messageId) mutableFields.messageId = note.messageId;
+    if (note.modelLabel) mutableFields.modelLabel = note.modelLabel.slice(0, 120);
+    if (note.messageId) mutableFields.messageId = note.messageId.slice(0, 128);
     writeItems.push({
       op: item.op,
       ref: noteRef,
-      data:
-        item.op === 'create'
-          ? {
-              ownerId: uid,
-              id: note.id,
-              ...mutableFields,
-              clientCreatedAt: noteCreatedAt,
-              createdAt: serverTimestamp(),
-            }
-          : mutableFields,
+      createData: {
+        ownerId: uid,
+        id: note.id,
+        ...mutableFields,
+        clientCreatedAt: noteCreatedAt,
+        createdAt: serverTimestamp(),
+      },
+      updateData: mutableFields,
       onCommitted: () => {
         baseline.noteSignatures.set(note.id, item.signature);
       },
     });
   }
 
-  const chunks = chunkArray(writeItems, FIRESTORE_BATCH_LIMIT);
+  const dedupedItems = Array.from(
+    new Map(writeItems.map((item) => [item.ref.path, item])).values()
+  );
+
+  const chunks = chunkArray(dedupedItems, FIRESTORE_BATCH_LIMIT);
   for (const chunk of chunks) {
     const batch = writeBatch(db);
     for (const item of chunk) {
       if (item.op === 'create') {
-        batch.set(item.ref, item.data);
+        batch.set(item.ref, item.createData);
       } else {
-        batch.update(item.ref, item.data);
+        batch.update(item.ref, item.updateData);
       }
     }
     try {
@@ -578,7 +577,27 @@ export async function pushRemoteWorkspace(
         item.onCommitted();
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}/workspace_batch`);
+      // Self-heal stale baseline mismatches (e.g. remote doc deleted -> update fails rules, or doc already exists -> create fails rules)
+      try {
+        const retryBatch = writeBatch(db);
+        const healedItems: BatchWriteItem[] = [];
+        for (const item of chunk) {
+          const snap = await getDoc(item.ref).catch(() => null);
+          if (snap && snap.exists()) {
+            retryBatch.update(item.ref, item.updateData);
+          } else {
+            retryBatch.set(item.ref, item.createData);
+          }
+          healedItems.push(item);
+        }
+        await retryBatch.commit();
+        for (const item of healedItems) {
+          item.onCommitted();
+        }
+      } catch (retryErr) {
+        hydratedUids.delete(uid);
+        handleFirestoreError(retryErr ?? err, OperationType.WRITE, `users/${uid}/workspace_batch`);
+      }
     }
   }
 

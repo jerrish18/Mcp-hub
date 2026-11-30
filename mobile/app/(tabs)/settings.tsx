@@ -177,6 +177,9 @@ export default function MobileSettingsScreen() {
           <Text style={{ fontSize: 15, fontWeight: '600', color: theme.text }}>
             Provider API keys
           </Text>
+          <Text style={{ fontSize: 12, color: theme.muted }}>
+            Kilo Gateway uses verified free anonymous routes with no key required. Other provider keys are stored in device Keychain / Keystore (expo-secure-store) and remain subject to each provider&apos;s free-tier limits.
+          </Text>
           <TextInput
             value={gemini}
             onChangeText={setGemini}

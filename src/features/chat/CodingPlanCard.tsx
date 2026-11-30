@@ -7,9 +7,12 @@ import {
   Clock,
   FolderCode,
   Loader2,
+  Pause,
   Pencil,
   Play,
   Plus,
+  RotateCcw,
+  Sparkles,
   Trash2,
   Wrench,
   XCircle,
@@ -29,6 +32,9 @@ interface CodingPlanCardProps {
   dynamicModels: ModelConfig[];
   isRunning: boolean;
   onApprovePlan: (messageId: string) => void;
+  onRevisePlan?: (messageId: string, feedback: string) => void;
+  onResumePlan?: (messageId: string, mode: 'resume' | 'retry_failed') => void;
+  onStopRun?: () => void;
   onUpdateRequirements: (
     messageId: string,
     requirements: CodingPlanRequirement[],
@@ -44,6 +50,8 @@ const PHASE_LABELS: Record<CodingPhase, string> = {
   awaiting_approval: 'Plan ready for review',
   executing: 'Executing build tasks',
   verifying: 'Verifying & self-healing',
+  reviewing: 'Reviewing diff & checks',
+  paused: 'Paused at checkpoint',
   completed: 'Build verified',
   failed: 'Verification issues remain',
 };
@@ -69,6 +77,9 @@ export function CodingPlanCard({
   dynamicModels,
   isRunning,
   onApprovePlan,
+  onRevisePlan,
+  onResumePlan,
+  onStopRun,
   onUpdateRequirements,
   onToggleAutoRun,
   onOpenWorkspace,
@@ -76,6 +87,7 @@ export function CodingPlanCard({
   const [editing, setEditing] = useState(false);
   const [draftReqs, setDraftReqs] = useState<CodingPlanRequirement[]>(plan.requirements);
   const [extraNote, setExtraNote] = useState('');
+  const [revisionFeedback, setRevisionFeedback] = useState('');
 
   useEffect(() => {
     if (!editing) {
@@ -84,8 +96,22 @@ export function CodingPlanCard({
   }, [plan.requirements, editing]);
 
   const completedTasks = plan.tasks.filter((t) => t.status === 'completed').length;
+  const failedTasks = plan.tasks.filter((t) => t.status === 'failed').length;
   const totalTokens = plan.subagentTraces.reduce((sum, t) => sum + (t.tokens || 0), 0);
   const totalMs = plan.subagentTraces.reduce((sum, t) => sum + (t.durationMs || 0), 0);
+  const isActivePhase =
+    plan.phase === 'planning' ||
+    plan.phase === 'executing' ||
+    plan.phase === 'verifying' ||
+    plan.phase === 'reviewing';
+  const canRevise =
+    Boolean(onRevisePlan) &&
+    !isRunning &&
+    (plan.phase === 'awaiting_approval' || plan.phase === 'paused' || plan.phase === 'failed');
+  const canResume =
+    Boolean(onResumePlan) &&
+    !isRunning &&
+    (plan.phase === 'paused' || plan.phase === 'failed');
 
   const handleSaveEdits = () => {
     const cleaned = draftReqs
@@ -95,6 +121,14 @@ export function CodingPlanCard({
     onUpdateRequirements(messageId, cleaned, extraNote.trim() || undefined);
     setExtraNote('');
     setEditing(false);
+  };
+
+  const handleSubmitRevision = (e: React.FormEvent) => {
+    e.preventDefault();
+    const feedback = revisionFeedback.trim();
+    if (!feedback || !onRevisePlan || isRunning) return;
+    onRevisePlan(messageId, feedback);
+    setRevisionFeedback('');
   };
 
   return (
@@ -111,18 +145,24 @@ export function CodingPlanCard({
       <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2 text-xs font-semibold">
-            {(plan.phase === 'planning' ||
-              plan.phase === 'executing' ||
-              plan.phase === 'verifying') && (
+            {isActivePhase && (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
             )}
             {plan.phase === 'completed' && (
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             )}
+            {plan.phase === 'paused' && (
+              <Pause className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            )}
             {plan.phase === 'failed' && (
               <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
             )}
             <span>{PHASE_LABELS[plan.phase]}</span>
+            {plan.executionStyle && (
+              <span className="font-normal text-slate-500 dark:text-slate-400">
+                · {plan.executionStyle === 'fast' ? 'Fast Path' : plan.executionStyle === 'plan' ? 'Plan-First' : 'Auto'}
+              </span>
+            )}
           </div>
           <p className="text-sm font-medium text-slate-900 dark:text-white leading-snug">
             {plan.summary}
@@ -142,7 +182,7 @@ export function CodingPlanCard({
           <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             Requirements
           </h4>
-          {plan.phase === 'awaiting_approval' && !editing && (
+          {(plan.phase === 'awaiting_approval' || plan.phase === 'paused') && !editing && (
             <button
               type="button"
               data-testid="edit-requirements-btn"
@@ -247,7 +287,7 @@ export function CodingPlanCard({
                   <input
                     type="checkbox"
                     checked={req.checked}
-                    disabled={plan.phase !== 'awaiting_approval'}
+                    disabled={plan.phase !== 'awaiting_approval' && plan.phase !== 'paused'}
                     onChange={(e) => {
                       const next = plan.requirements.map((item) =>
                         item.id === req.id ? { ...item, checked: e.target.checked } : item
@@ -271,6 +311,38 @@ export function CodingPlanCard({
           </ul>
         )}
       </div>
+
+      {/* Inline Natural-Language Plan Revision */}
+      {canRevise && !editing && (
+        <form onSubmit={handleSubmitRevision} className="flex flex-col sm:flex-row gap-2" data-testid="plan-revision-form">
+          <input
+            type="text"
+            value={revisionFeedback}
+            onChange={(e) => setRevisionFeedback(e.target.value)}
+            placeholder="Ask Architect to revise this plan (e.g. split CSS, add unit check)..."
+            aria-label="Plan revision instructions"
+            data-testid="plan-revision-input"
+            style={{
+              backgroundColor: 'var(--m3-surface)',
+              borderColor: 'var(--m3-outline)',
+            }}
+            className="flex-1 min-h-[44px] px-3 rounded-xl border text-xs text-slate-900 dark:text-white"
+          />
+          <button
+            type="submit"
+            disabled={!revisionFeedback.trim()}
+            data-testid="plan-revision-submit"
+            style={{
+              backgroundColor: 'var(--m3-surface-container-high)',
+              borderColor: 'var(--m3-outline)',
+            }}
+            className="min-h-[44px] px-4 rounded-xl border text-xs font-semibold text-slate-900 dark:text-white inline-flex items-center justify-center gap-1.5 disabled:opacity-45 shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Revise Plan</span>
+          </button>
+        </form>
+      )}
 
       {/* File Manifest */}
       {plan.fileManifest.length > 0 && (
@@ -340,6 +412,7 @@ export function CodingPlanCard({
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                       {task.targetFiles.join(', ') || 'workspace'} · {task.verificationCheck}
+                      {task.dependsOn && task.dependsOn.length > 0 && ` · after ${task.dependsOn.join(', ')}`}
                       {modelName && ` · Coder: ${modelName}`}
                       {task.durationMs ? ` · ${task.durationMs}ms` : ''}
                       {task.tokens ? ` · ${task.tokens} tok` : ''}
@@ -374,6 +447,79 @@ export function CodingPlanCard({
               {err}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Structured Walkthrough */}
+      {plan.walkthrough && (
+        <div
+          data-testid="coding-walkthrough"
+          style={{
+            backgroundColor: 'var(--m3-surface)',
+            borderColor: 'var(--m3-outline)',
+          }}
+          className="rounded-xl border p-3 space-y-2.5 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="font-semibold text-slate-900 dark:text-white">
+              Walkthrough & Review
+            </h4>
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {plan.walkthrough.filesChanged.length} changed · {plan.walkthrough.checksRun.length} checks
+            </span>
+          </div>
+          <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+            {plan.walkthrough.summary}
+          </p>
+
+          {plan.walkthrough.checksRun.length > 0 && (
+            <ul className="space-y-1 border-t border-slate-200/70 dark:border-slate-800 pt-2">
+              {plan.walkthrough.checksRun.map((chk, idx) => (
+                <li key={`${chk.name}-${idx}`} className="flex items-start justify-between gap-2 text-[11px]">
+                  <span className="text-slate-700 dark:text-slate-300 min-w-0">
+                    <span className="font-mono font-semibold">{chk.name}</span>
+                    {chk.detail ? ` — ${chk.detail}` : ''}
+                  </span>
+                  <span
+                    className={`font-mono font-semibold uppercase shrink-0 ${
+                      chk.status === 'passed'
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : chk.status === 'failed'
+                          ? 'text-rose-700 dark:text-rose-300'
+                          : 'text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {chk.status}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {plan.walkthrough.reviewerNotes && (
+            <div className="border-t border-slate-200/70 dark:border-slate-800 pt-2 text-[11px] text-slate-700 dark:text-slate-300">
+              <span className="font-semibold">Reviewer:</span> {plan.walkthrough.reviewerNotes}
+            </div>
+          )}
+
+          {plan.walkthrough.fallbacks.length > 0 && (
+            <div className="border-t border-slate-200/70 dark:border-slate-800 pt-2 space-y-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+              {plan.walkthrough.fallbacks.map((fb, idx) => (
+                <div key={idx}>
+                  Fallback ({fb.role}): {fb.fromModelId} → {fb.toModelId} · {fb.reason}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {plan.walkthrough.unresolvedIssues.length > 0 && (
+            <div className="border-t border-slate-200/70 dark:border-slate-800 pt-2 space-y-0.5 text-[11px] text-rose-700 dark:text-rose-300">
+              <div className="font-semibold">Unresolved issues:</div>
+              {plan.walkthrough.unresolvedIssues.map((issue, idx) => (
+                <div key={idx}>• {issue}</div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -420,22 +566,73 @@ export function CodingPlanCard({
           </button>
         </div>
 
-        {plan.phase === 'awaiting_approval' && (
-          <button
-            type="button"
-            data-testid="approve-build-btn"
-            disabled={isRunning || editing}
-            onClick={() => onApprovePlan(messageId)}
-            style={{
-              backgroundColor: 'var(--m3-primary)',
-              color: 'var(--m3-on-primary)',
-            }}
-            className="min-h-[44px] px-5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-50"
-          >
-            <Play className="w-4 h-4 shrink-0" />
-            <span>Approve & Build</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {isRunning && isActivePhase && onStopRun && (
+            <button
+              type="button"
+              data-testid="pause-build-btn"
+              onClick={onStopRun}
+              style={{
+                backgroundColor: 'var(--m3-surface)',
+                borderColor: 'var(--m3-outline)',
+              }}
+              className="min-h-[44px] px-4 rounded-xl border text-xs font-semibold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5"
+            >
+              <Pause className="w-4 h-4 shrink-0" />
+              <span>Pause</span>
+            </button>
+          )}
+
+          {canResume && onResumePlan && (
+            <>
+              <button
+                type="button"
+                data-testid="resume-build-btn"
+                onClick={() => onResumePlan(messageId, 'resume')}
+                style={{
+                  backgroundColor: 'var(--m3-primary)',
+                  color: 'var(--m3-on-primary)',
+                }}
+                className="min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Play className="w-4 h-4 shrink-0" />
+                <span>Resume</span>
+              </button>
+              {failedTasks > 0 && (
+                <button
+                  type="button"
+                  data-testid="retry-failed-build-btn"
+                  onClick={() => onResumePlan(messageId, 'retry_failed')}
+                  style={{
+                    backgroundColor: 'var(--m3-surface)',
+                    borderColor: 'var(--m3-outline)',
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl border text-xs font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span>Retry Failed</span>
+                </button>
+              )}
+            </>
+          )}
+
+          {plan.phase === 'awaiting_approval' && (
+            <button
+              type="button"
+              data-testid="approve-build-btn"
+              disabled={isRunning || editing}
+              onClick={() => onApprovePlan(messageId)}
+              style={{
+                backgroundColor: 'var(--m3-primary)',
+                color: 'var(--m3-on-primary)',
+              }}
+              className="min-h-[44px] px-5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-50"
+            >
+              <Play className="w-4 h-4 shrink-0" />
+              <span>Approve & Build</span>
+            </button>
+          )}
+        </div>
       </div>
     </section>
   );

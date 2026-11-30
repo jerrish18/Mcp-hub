@@ -12,6 +12,7 @@ import { resolveCodingRoleModel } from '../../services/llm/codingOrchestrator';
 import type {
   CodeOrchestrationMode,
   CodeOrchestrationSettings,
+  CodingExecutionStyle,
   CodingRole,
   CodingSessionState,
   ModelConfig,
@@ -25,11 +26,17 @@ interface CodeOrchestrationBarProps {
   workspaceOpen: boolean;
   onToggleWorkspace: () => void;
   onSetOrchestrationMode: (mode: CodeOrchestrationMode) => void;
+  onSetExecutionStyle: (style: CodingExecutionStyle) => void;
   onChooseRole: (role: CodingRole) => void;
   onToggleAutoRun: () => void;
 }
 
 const ROLES: CodingRole[] = ['architect', 'coder', 'reviewer'];
+const EXECUTION_STYLES: Array<{ id: CodingExecutionStyle; label: string; title: string }> = [
+  { id: 'auto', label: 'Auto', title: 'Automatically choose Fast Path or Plan-First' },
+  { id: 'fast', label: 'Fast', title: 'Skip plan pause on scoped quick changes' },
+  { id: 'plan', label: 'Plan', title: 'Always inspect & plan before editing' },
+];
 
 function formatTokensCompact(tokens: number): string {
   if (!Number.isFinite(tokens) || tokens <= 0) return '0';
@@ -45,6 +52,7 @@ export function CodeOrchestrationBar({
   workspaceOpen,
   onToggleWorkspace,
   onSetOrchestrationMode,
+  onSetExecutionStyle,
   onChooseRole,
   onToggleAutoRun,
 }: CodeOrchestrationBarProps) {
@@ -52,6 +60,7 @@ export function CodeOrchestrationBar({
 
   const usableModels = availableModels.filter((m) => m.id !== 'cloud-auto');
   const isSingle = orchestration.mode === 'single';
+  const executionStyle: CodingExecutionStyle = orchestration.executionStyle ?? 'auto';
 
   const stats = codingSession?.contextStats ?? {
     estimatedTokens: 0,
@@ -78,9 +87,9 @@ export function CodeOrchestrationBar({
       }}
       className="shrink-0 border-b px-3 sm:px-5 py-1.5 space-y-1.5"
     >
-      {/* Primary Single-Row Bar */}
-      <div className="flex items-center justify-between gap-1.5 flex-nowrap">
-        <div className="flex items-center gap-1.5 min-w-0">
+      {/* Primary Row (single row on mobile, wraps cleanly on narrow desktop panes) */}
+      <div className="flex items-center justify-between gap-2 flex-nowrap md:flex-wrap">
+        <div className="flex items-center gap-1.5 min-w-0 md:flex-wrap">
           <button
             type="button"
             data-testid="code-roles-expand-btn"
@@ -98,7 +107,7 @@ export function CodeOrchestrationBar({
                     borderColor: 'var(--m3-outline)',
                   }
             }
-            className="lg:hidden min-h-[44px] px-2.5 sm:px-3 rounded-xl border text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="lg:hidden min-h-[44px] px-2.5 rounded-xl border text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <Cpu className="w-4 h-4 shrink-0" />
             <span>{isSingle ? 'Single' : 'Roles'}</span>
@@ -129,8 +138,47 @@ export function CodeOrchestrationBar({
             className="hidden lg:inline-flex min-h-[44px] px-3 rounded-xl border text-xs font-semibold text-slate-800 dark:text-slate-100 items-center gap-1.5 whitespace-nowrap shrink-0 hover:opacity-90"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>{isSingle ? 'Single-Model Mode' : 'Multi-Role Custom'}</span>
+            <span>{isSingle ? 'Single-Model' : 'Multi-Role'}</span>
           </button>
+
+          <div
+            role="radiogroup"
+            aria-label="Coding execution style"
+            data-testid="code-execution-style-group"
+            style={{
+              backgroundColor: 'var(--m3-surface)',
+              borderColor: 'var(--m3-outline)',
+            }}
+            className="hidden md:inline-flex items-center rounded-xl border p-0.5 gap-0.5 shrink-0"
+          >
+            {EXECUTION_STYLES.map((item) => {
+              const active = executionStyle === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={item.title}
+                  data-testid={`code-style-${item.id}`}
+                  onClick={() => onSetExecutionStyle(item.id)}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--m3-primary-container)',
+                          color: 'var(--m3-on-primary-container)',
+                        }
+                      : undefined
+                  }
+                  className={`min-h-[38px] px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                    active ? '' : 'text-slate-600 dark:text-slate-300 hover:opacity-90'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
 
           <button
             type="button"
@@ -214,6 +262,44 @@ export function CodeOrchestrationBar({
       <div
         className={`${rolesExpanded ? 'grid' : 'hidden lg:grid'} grid-cols-1 sm:grid-cols-3 gap-2 pt-0.5`}
       >
+        <div className="sm:col-span-3 md:hidden flex flex-wrap items-center justify-between gap-2 pb-1">
+          <div
+            role="radiogroup"
+            aria-label="Mobile coding execution style"
+            style={{
+              backgroundColor: 'var(--m3-surface)',
+              borderColor: 'var(--m3-outline)',
+            }}
+            className="inline-flex items-center rounded-xl border p-0.5 gap-0.5"
+          >
+            {EXECUTION_STYLES.map((item) => {
+              const active = executionStyle === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => onSetExecutionStyle(item.id)}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--m3-primary-container)',
+                          color: 'var(--m3-on-primary-container)',
+                        }
+                      : undefined
+                  }
+                  className="min-h-[40px] px-3 rounded-lg text-xs font-semibold"
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+          <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+            {usableModels.length} models · Ctx {pct}%
+          </span>
+        </div>
         <div className="sm:col-span-3 lg:hidden flex items-center justify-between gap-2 pb-1">
           <button
             type="button"

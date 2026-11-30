@@ -8,6 +8,7 @@ import type {
   ApprovalResolution,
   ChatAttachment,
   ChatMode,
+  CloudProvider,
   CodingContextStats,
   CodingRole,
   EffortLevel,
@@ -567,6 +568,7 @@ export interface RunAgentLoopParams {
   codingContextPin?: CodingContextPin;
   codingRole?: CodingRole;
   fallbackModelIds?: string[];
+  preferredRoutes?: Record<string, CloudProvider>;
   maxSilentRepairs?: number;
   history: LlmConversationItem[];
   maxSteps: number;
@@ -588,6 +590,8 @@ export interface AgentLoopResult {
   citations: GroundingCitation[];
   usedModelId: string;
   stoppedByUser: boolean;
+  truncated?: boolean;
+  truncationReason?: string;
   stepsExecuted: number;
   runTrace: RunTrace;
   contextStats?: CodingContextStats;
@@ -847,6 +851,7 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
     let stepReasoning = '';
     let modelProvider: ModelConfig['provider'] | undefined;
     let proposedCalls: LlmToolCall[] = [];
+    let stepTruncatedReason: string | undefined;
 
     const modelStepStartedAt = Date.now();
     const modelStep: Extract<RunTraceStep, { kind: 'model_call' }> = {
@@ -868,8 +873,9 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
         keys,
         dynamicModels,
         manualModelOverrides,
+        preferredRoutes: params.preferredRoutes,
         allowLocalTools,
-        toolsOptional: params.codingRole === 'architect',
+        toolsOptional: false,
         systemPrompt: effectiveSystemPrompt,
         effort,
         chatMode,
@@ -920,6 +926,8 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
             callbacks.onCitationsUpdated?.(Array.from(allCitations.values()));
           } else if (ev.type === 'tool_calls') {
             proposedCalls = ev.calls;
+          } else if (ev.type === 'truncated') {
+            stepTruncatedReason = ev.reason;
           }
         },
       });
@@ -945,9 +953,35 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
           stoppedByUser: true,
           stepsExecuted,
           runTrace: buildTrace(true),
+          contextStats: latestContextStats,
         };
       }
-      throw err;
+      if (stepTruncatedReason && (accumulatedText.trim() || proposedCalls.length > 0)) {
+        if (proposedCalls.length === 0) {
+          const notice = `\n\n_Output truncated cleanly at the model token limit (${stepTruncatedReason}). Reply "Continue" or tap Retry to generate the rest._`;
+          accumulatedText += notice;
+          callbacks.onTextDelta(accumulatedText);
+          return {
+            finalText: accumulatedText,
+            finalReasoning: accumulatedReasoning,
+            toolCalls: allToolRecords,
+            citations: Array.from(allCitations.values()),
+            usedModelId: activeModelId,
+            stoppedByUser: false,
+            truncated: true,
+            truncationReason: stepTruncatedReason,
+            stepsExecuted,
+            runTrace: buildTrace(false),
+            contextStats: latestContextStats,
+          };
+        }
+        // If valid complete tool calls were emitted right before truncation, continue executing those valid calls cleanly
+        modelStep.status = 'ok';
+        modelStep.error = undefined;
+        emitLiveTrace();
+      } else {
+        throw err;
+      }
     }
 
     workingMessages.push({

@@ -229,6 +229,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onboardingCompleted: false,
   localModelToolsEnabled: false,
   manualModelOverrides: [],
+  preferredRoutes: {},
   codeOrchestration: {
     mode: 'custom',
     roles: {
@@ -237,6 +238,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       reviewer: null,
     },
     autoRun: false,
+    executionStyle: 'auto',
   },
 };
 

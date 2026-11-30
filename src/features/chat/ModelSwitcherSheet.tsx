@@ -3,6 +3,7 @@ import { Check, Cpu, RefreshCw, Search, ShieldAlert, Sparkles } from 'lucide-rea
 import { CODING_ROLE_METADATA, getShortModelName, normalizeModelId, PROVIDER_INFO } from '../../config/models';
 import {
   getAvailableModels,
+  getModelCostTier,
   getUnavailableCatalogModelsWithDetails,
   isModelManuallyOverridden,
   type UnavailableCatalogEntry,
@@ -11,6 +12,7 @@ import type {
   CloudProvider,
   CodingRole,
   ModelConfig,
+  ModelCostTier,
   ProviderId,
   ProviderKeys,
   ProviderKeyStatus,
@@ -27,9 +29,11 @@ interface ModelSwitcherSheetProps {
   activeModelId: string;
   providerKeys: ProviderKeys;
   manualModelOverrides?: string[];
+  preferredRoutes?: Record<string, CloudProvider>;
   providerValidation?: Partial<Record<CloudProvider, ProviderValidationResult>>;
   modelFailures?: Record<string, { status: ProviderKeyStatus; badge: string; detail: string }>;
   onToggleManualOverride?: (modelId: string) => void;
+  onSelectPreferredRoute?: (modelId: string, provider: CloudProvider | null) => void;
   onSelectModel: (modelId: string) => void;
   onRefresh: () => Promise<{ transient: boolean }>;
   codingRole?: CodingRole;
@@ -47,14 +51,25 @@ function formatContextWindow(tokens: number): string {
   return `${tokens} ctx`;
 }
 
-function statusBadgeTone(status: ProviderKeyStatus | 'unverified_route'): string {
+function statusTextTone(status: ProviderKeyStatus | 'unverified_route'): string {
   if (status === 'invalid_key' || status === 'rate_limited') {
-    return 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-200 border-rose-300 dark:border-rose-800';
+    return 'text-rose-700 dark:text-rose-300';
   }
   if (status === 'unsupported_param' || status === 'cors_blocked' || status === 'paid_route' || status === 'network_error') {
-    return 'bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200 border-amber-300 dark:border-amber-800';
+    return 'text-amber-700 dark:text-amber-300';
   }
-  return 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700';
+  return 'text-slate-600 dark:text-slate-400';
+}
+
+function formatCostTierLabel(tier: ModelCostTier): string {
+  switch (tier) {
+    case 'zero_cost':
+      return 'Zero-cost route';
+    case 'free_tier_key':
+      return 'Free-tier API key';
+    case 'paid_override':
+      return 'Manual override · may bill';
+  }
 }
 
 export function ModelSwitcherSheet({
@@ -64,9 +79,11 @@ export function ModelSwitcherSheet({
   activeModelId,
   providerKeys,
   manualModelOverrides = [],
+  preferredRoutes = {},
   providerValidation = {},
   modelFailures = {},
   onToggleManualOverride,
+  onSelectPreferredRoute,
   onSelectModel,
   onRefresh,
   codingRole,
@@ -124,7 +141,7 @@ export function ModelSwitcherSheet({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search models"
+              placeholder="Search models or providers"
               aria-label="Search models"
               style={{ backgroundColor: 'var(--m3-surface-container)', borderColor: 'var(--m3-outline)' }}
               className="w-full min-w-0 min-h-[44px] pl-9 pr-2 rounded-2xl border text-sm"
@@ -158,7 +175,7 @@ export function ModelSwitcherSheet({
           </p>
         )}
         {!search && onOpenSettings && (codingRole || !hasCloudModels) && (
-          <button type="button" className="block text-sm font-semibold underline" onClick={() => { onClose(); onOpenSettings(); }}>
+          <button type="button" className="block text-sm font-semibold underline min-h-[44px]" onClick={() => { onClose(); onOpenSettings(); }}>
             Open provider settings
           </button>
         )}
@@ -173,14 +190,14 @@ export function ModelSwitcherSheet({
           return (
             <section key={provider} aria-label={PROVIDER_INFO[provider].name} className="space-y-2">
               <div className="flex items-center justify-between gap-2 px-1">
-                <h3 className="break-words text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <h3 className="break-words text-xs font-semibold text-slate-600 dark:text-slate-300">
                   {PROVIDER_INFO[provider].name}
                 </h3>
                 {pValidation && pValidation.status !== 'unconfigured' && (
-                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                  <span className={`text-[11px] font-semibold ${
                     pValidation.status === 'valid'
-                      ? 'border-emerald-300 bg-emerald-100 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200'
-                      : statusBadgeTone(pValidation.status)
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : statusTextTone(pValidation.status)
                   }`}>
                     {pValidation.badge}
                   </span>
@@ -195,66 +212,136 @@ export function ModelSwitcherSheet({
                 const selected = model.id === selectedId;
                 const incompatible = Boolean(codingRole && !supportsCodingRole(model, codingRole));
                 const overridden = isModelManuallyOverridden(model.id, manualModelOverrides);
-                const otherProviders = [...new Set((model.routes ?? [])
-                  .filter((route) => route.provider !== provider).map((route) => PROVIDER_INFO[route.provider].name))];
+                const costTier = getModelCostTier(model, manualModelOverrides);
+                const uniqueRoutes = model.routes?.length
+                  ? [...new Map(model.routes.map((r) => [r.provider, r])).values()]
+                  : [];
+                const activeRouteProvider =
+                  preferredRoutes[normalizeModelId(model.id)] ??
+                  (model.provider !== 'local' && model.provider !== 'demo' ? model.provider : undefined);
+                const activeRoute =
+                  uniqueRoutes.find((r) => r.provider === activeRouteProvider) ?? uniqueRoutes[0];
+                const hasTools = Boolean(
+                  activeRoute?.tools ??
+                  model.routes?.some((r) => r.tools) ??
+                  (model.provider === 'demo' || model.provider === 'local')
+                );
+                const hasReasoning = Boolean(
+                  activeRoute?.reasoning ??
+                  model.routes?.some((r) => r.reasoning) ??
+                  model.supportsReasoningEffort ??
+                  model.supportsThinkingLevel
+                );
+                const hasVision = Boolean(
+                  activeRoute?.images ??
+                  model.routes?.some((r) => r.images) ??
+                  model.provider === 'gemini'
+                );
+                const capabilityParts = [
+                  formatContextWindow(activeRoute?.contextWindow ?? model.contextWindow),
+                  hasTools ? 'Tools' : null,
+                  hasReasoning ? 'Reasoning' : null,
+                  hasVision ? 'Vision' : null,
+                  formatCostTierLabel(costTier),
+                ].filter(Boolean);
+
                 return (
-                  <div key={model.id} className="flex items-stretch gap-2">
-                    <button
-                      type="button"
-                      data-testid={`select-model-${model.id}`}
-                      aria-pressed={selected}
-                      disabled={incompatible}
-                      onClick={() => select(model.id)}
-                      style={{
-                        backgroundColor: selected ? 'var(--m3-primary-container)' : 'var(--m3-surface-container)',
-                        borderColor: selected ? 'var(--m3-primary)' : 'var(--m3-outline)',
-                      }}
-                      className="flex min-h-[58px] flex-1 min-w-0 items-start gap-3 rounded-2xl border p-3 text-left transition-colors disabled:opacity-65"
-                    >
-                      <span aria-hidden="true"
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-200/70 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  <div
+                    key={model.id}
+                    style={{
+                      backgroundColor: selected ? 'var(--m3-primary-container)' : 'var(--m3-surface-container)',
+                      borderColor: selected ? 'var(--m3-primary)' : 'var(--m3-outline)',
+                    }}
+                    className="rounded-2xl border p-3 space-y-2 transition-colors"
+                  >
+                    <div className="flex items-stretch gap-2">
+                      <button
+                        type="button"
+                        data-testid={`select-model-${model.id}`}
+                        aria-pressed={selected}
+                        disabled={incompatible}
+                        onClick={() => select(model.id)}
+                        className="flex min-h-[44px] flex-1 min-w-0 items-start gap-3 text-left disabled:opacity-65"
                       >
-                        {provider === 'gemini' ? <Sparkles className="h-4 w-4" /> : <Cpu className="h-4 w-4" />}
-                      </span>
-                      <span className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-semibold text-slate-900 dark:text-white">{getShortModelName(model)}</span>
-                          {overridden && !model.routes?.length && (
-                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
-                              Manual override · may incur charges
+                        <span aria-hidden="true"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-200/70 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          {provider === 'gemini' ? <Sparkles className="h-4 w-4" /> : <Cpu className="h-4 w-4" />}
+                        </span>
+                        <span className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-semibold text-slate-900 dark:text-white">{getShortModelName(model)}</span>
+                            {overridden && !model.routes?.length && (
+                              <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                · Override
+                              </span>
+                            )}
+                          </span>
+                          <span className="block text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                            {capabilityParts.join(' · ')}
+                          </span>
+                          {incompatible && (
+                            <span className="block text-xs text-amber-800 dark:text-amber-300">
+                              {codingRole === 'architect'
+                                ? 'Architect inspection requires tool calling.'
+                                : codingRole === 'coder'
+                                  ? 'Coder file editing requires tool calling.'
+                                  : 'This role requires tool calling.'}
+                            </span>
+                          )}
+                          {model.routes?.some((route) => route.dataTerms) && (
+                            <span className="block text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+                              A free route may retain prompts for training.
                             </span>
                           )}
                         </span>
-                        <span className="block text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                          {formatContextWindow(model.contextWindow)}
-                          {model.routes?.some((route) => route.reasoning) && ' · Reasoning'}
-                          {codingRole && model.routes?.some((route) => route.tools) && ' · Tool calling'}
-                        </span>
-                        {incompatible && (
-                          <span className="block text-xs text-amber-800 dark:text-amber-300">This role requires tool calling.</span>
-                        )}
-                        {!!otherProviders.length && (
-                          <span className="block text-xs text-slate-500 dark:text-slate-400">
-                            Also via {otherProviders.join(', ')}
-                          </span>
-                        )}
-                        {model.routes?.some((route) => route.dataTerms) && (
-                          <span className="block text-xs leading-relaxed text-amber-800 dark:text-amber-300">
-                            A free route may retain prompts for training.
-                          </span>
-                        )}
-                      </span>
-                      {selected && <Check aria-hidden="true" style={{ color: 'var(--m3-primary)' }} className="mt-0.5 h-5 w-5 shrink-0" />}
-                    </button>
-                    {overridden && onToggleManualOverride && (
-                      <button
-                        type="button"
-                        aria-label={`Disable manual override for ${getShortModelName(model)}`}
-                        onClick={() => onToggleManualOverride(model.id)}
-                        className="min-h-[44px] px-3 rounded-2xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-                      >
-                        Disable
+                        {selected && <Check aria-hidden="true" style={{ color: 'var(--m3-primary)' }} className="mt-0.5 h-5 w-5 shrink-0" />}
                       </button>
+                      {overridden && onToggleManualOverride && (
+                        <button
+                          type="button"
+                          aria-label={`Disable manual override for ${getShortModelName(model)}`}
+                          onClick={() => onToggleManualOverride(model.id)}
+                          className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                        >
+                          Disable
+                        </button>
+                      )}
+                    </div>
+
+                    {uniqueRoutes.length > 1 && onSelectPreferredRoute && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-800/80">
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-0.5">
+                          Route:
+                        </span>
+                        {uniqueRoutes.map((route) => {
+                          const isRouteActive = activeRoute?.provider === route.provider;
+                          return (
+                            <button
+                              key={route.provider}
+                              type="button"
+                              data-testid={`route-switch-${model.id}-${route.provider}`}
+                              aria-pressed={isRouteActive}
+                              onClick={() => onSelectPreferredRoute(model.id, route.provider)}
+                              style={
+                                isRouteActive
+                                  ? {
+                                      backgroundColor: 'var(--m3-primary)',
+                                      color: 'var(--m3-on-primary)',
+                                      borderColor: 'var(--m3-primary)',
+                                    }
+                                  : {
+                                      backgroundColor: 'var(--m3-surface)',
+                                      borderColor: 'var(--m3-outline)',
+                                    }
+                              }
+                              className="min-h-[36px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors hover:opacity-90"
+                            >
+                              {PROVIDER_INFO[route.provider].name}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
                 );
@@ -268,7 +355,7 @@ export function ModelSwitcherSheet({
           </section>
         ) : (
           <details className="rounded-2xl border px-3.5 py-2.5" style={{ borderColor: 'var(--m3-outline)' }}>
-            <summary className="cursor-pointer text-sm font-semibold">
+            <summary className="cursor-pointer text-sm font-semibold min-h-[40px] flex items-center">
               Unavailable / Unverified Models ({visibleUnavailable.length})
             </summary>
             <UnavailableModels entries={visibleUnavailable} onToggleOverride={onToggleManualOverride} />
@@ -292,8 +379,8 @@ function UnavailableModels({
         <ShieldAlert className="h-3.5 w-3.5 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
         <span>
           {onToggleOverride
-            ? 'Manual override can send requests to a paid or unverified route.'
-            : 'These models remain unavailable until there is a verified free route or a manual override in the chat model picker.'}
+            ? 'Manual override lets any valid-key model run even outside the verified zero-cost allowlist (may consume provider credits).'
+            : 'These models remain unavailable until there is a verified free route or a manual override.'}
         </span>
       </p>
       <ul className="space-y-2">
@@ -310,10 +397,10 @@ function UnavailableModels({
                     {getShortModelName(entry.model)}
                   </span>
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {PROVIDER_INFO[entry.model.provider].name}
+                    · {PROVIDER_INFO[entry.model.provider].name}
                   </span>
-                  <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusBadgeTone(entry.status)}`}>
-                    {entry.badge}
+                  <span className={`text-[11px] font-semibold ${statusTextTone(entry.status)}`}>
+                    · {entry.badge}
                   </span>
                 </div>
                 <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-400 [overflow-wrap:anywhere]">

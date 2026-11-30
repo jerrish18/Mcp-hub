@@ -516,6 +516,12 @@ export function startBrowserControlBridge(): () => void {
     });
 
     try {
+      if (!getAppSessionToken() && !runtimeAdminToken) {
+        const probe = await fetch('/api/control/bridge/status', { headers: uiHeaders(false), signal });
+        if (!probe.ok || !stillConnected()) return;
+        const info = (await probe.json()) as { requiresAuthorization?: boolean };
+        if (info.requiresAuthorization) return;
+      }
       const res = await fetch('/api/control/bridge/stream', { headers: uiHeaders(false), signal });
       if (res.status === 401 && getAppSessionToken() && await refreshAppSession() && stillConnected()) {
         reconnect = setTimeout(connect, 0);
@@ -553,9 +559,15 @@ export function startBrowserControlBridge(): () => void {
     }
   };
 
+  let lastAuthUser = useHubStore.getState().authUser;
   credentialsChanged.addEventListener('change', connect);
   void connect();
-  const unsubscribe = useHubStore.subscribe(() => {
+  const unsubscribe = useHubStore.subscribe((state) => {
+    if (state.authUser !== lastAuthUser) {
+      lastAuthUser = state.authUser;
+      void connect();
+      return;
+    }
     if (!connected || getAppSessionToken()) return;
     clearTimeout(sync);
     sync = setTimeout(() => {

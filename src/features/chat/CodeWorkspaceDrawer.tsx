@@ -228,6 +228,53 @@ export function CodeWorkspaceDrawer({
                     </button>
                   )}
 
+                {session.activePlan.walkthrough && (
+                  <div
+                    style={{
+                      backgroundColor: 'var(--m3-surface-container)',
+                      borderColor: 'var(--m3-outline)',
+                    }}
+                    className="rounded-xl border p-3 space-y-2 text-xs"
+                  >
+                    <h3 className="font-semibold text-slate-900 dark:text-white">
+                      Walkthrough & Verification
+                    </h3>
+                    <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                      {session.activePlan.walkthrough.summary}
+                    </p>
+                    {session.activePlan.walkthrough.checksRun.length > 0 && (
+                      <div className="space-y-1 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                        {session.activePlan.walkthrough.checksRun.map((chk, idx) => (
+                          <div key={idx} className="flex items-start justify-between gap-2 text-[11px]">
+                            <span className="font-mono text-slate-700 dark:text-slate-300">{chk.name}</span>
+                            <span
+                              className={`font-mono font-semibold uppercase ${
+                                chk.status === 'passed'
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : chk.status === 'failed'
+                                    ? 'text-rose-700 dark:text-rose-300'
+                                    : 'text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              {chk.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {session.activePlan.walkthrough.reviewerNotes && (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                        <span className="font-semibold">Reviewer:</span> {session.activePlan.walkthrough.reviewerNotes}
+                      </div>
+                    )}
+                    {session.activePlan.walkthrough.unresolvedIssues.length > 0 && (
+                      <div className="text-[11px] text-rose-700 dark:text-rose-300 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                        {session.activePlan.walkthrough.unresolvedIssues.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Subagent Execution Log
@@ -374,7 +421,7 @@ export function CodeWorkspaceDrawer({
                         }}
                         className="min-h-[44px] px-3 rounded-xl border text-xs font-semibold text-slate-800 dark:text-slate-100 shrink-0 disabled:opacity-50"
                       >
-                        Revert
+                        Undo to Checkpoint
                       </button>
                     </div>
                   ))}
@@ -391,6 +438,8 @@ export function CodeWorkspaceDrawer({
               <div className="space-y-3">
                 {diffs.map((d) => {
                   const lines = computeLineDiff(d.before, d.after, 120);
+                  const addedLines = lines.filter((l) => l.kind === 'added').length;
+                  const removedLines = lines.filter((l) => l.kind === 'removed').length;
                   return (
                     <div
                       key={d.path}
@@ -405,8 +454,8 @@ export function CodeWorkspaceDrawer({
                           <code className="text-xs font-mono font-semibold text-slate-900 dark:text-white truncate block">
                             {d.path}
                           </code>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400 capitalize">
-                            Status: {d.status}
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 capitalize font-mono tabular-nums">
+                            {d.status} · +{addedLines} -{removedLines}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5">

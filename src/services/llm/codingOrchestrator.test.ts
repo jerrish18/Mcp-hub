@@ -11,8 +11,10 @@ import {
   createInitialCodingSession,
   parseCodingPlanFromText,
   resolveCodingRoleModel,
+  reviseCodingPlanPhase,
   runCodingExecutionPhase,
   runCodingPlanPhase,
+  supportsCodingRole,
 } from './codingOrchestrator';
 import { getFallbackModelCandidates, getOrchestratorModels, getUnavailableCatalogModelsWithDetails, syncLiveProviderModels } from './provider';
 import type { LlmConversationItem } from './types';
@@ -696,5 +698,344 @@ test('Code Orchestrator runs Architect and Coder with verified linked models, sk
   }), { name: 'AbortError' });
   assert.equal(emittedPlans, 0);
 
+});
+
+test('supportsCodingRole rejects non-tool routes across all roles including architect', () => {
+  const noToolsModel: ModelConfig = {
+    id: 'reflection/beam',
+    provider: 'kilo',
+    label: 'Beam No Tools',
+    description: 'No tool support',
+    contextWindow: 128_000,
+    isFreeTier: true,
+    routes: [
+      {
+        provider: 'kilo',
+        modelId: 'reflection/beam-free',
+        contextWindow: 128_000,
+        tools: false,
+        images: false,
+        reasoning: true,
+        checkedAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+      },
+    ],
+  };
+
+  assert.equal(supportsCodingRole(noToolsModel, 'architect'), false);
+  assert.equal(supportsCodingRole(noToolsModel, 'coder'), false);
+  assert.equal(supportsCodingRole(noToolsModel, 'reviewer'), false);
+});
+
+test('reviseCodingPlanPhase updates plan and preserves workspace files and checkpoints', async () => {
+  const session = createInitialCodingSession();
+  session.files['styles.css'] = {
+    path: 'styles.css',
+    content: 'body { margin: 0; }',
+    language: 'css',
+    status: 'unmodified',
+    updatedAt: 1000,
+  };
+  session.checkpoints.push({
+    id: 'cp_initial',
+    label: 'Initial seed',
+    createdAt: 1000,
+    files: { 'styles.css': session.files['styles.css'].content },
+  });
+
+  const orchestration: CodeOrchestrationSettings = {
+    mode: 'single',
+    roles: { architect: 'demo-sandbox', coder: 'demo-sandbox', reviewer: 'demo-sandbox' },
+    autoRun: false,
+  };
+
+  const initial = await runCodingPlanPhase({
+    prompt: 'Build a clean task dashboard',
+    session,
+    orchestration,
+    activeModelId: 'demo-sandbox',
+    effort: 'medium',
+    agent: TEST_AGENT,
+    keys: {},
+    dynamicModels: [],
+    manualModelOverrides: [],
+    allowLocalTools: false,
+    servers: [],
+    confirmBeforeWrite: true,
+    alwaysAllowedTools: [],
+    signal: new AbortController().signal,
+    callbacks: {
+      onPlanUpdated: () => {},
+      onSessionUpdated: () => {},
+      onTextDelta: () => {},
+      onReasoningDelta: () => {},
+      onToolCallsUpdated: () => {},
+      onFallbackNotice: () => {},
+      requestApproval: async () => 'approve',
+      onAlwaysAllowTool: () => {},
+      getServerSecrets: async () => ({}),
+      saveServerSecrets: async () => {},
+    },
+  });
+
+  const revised = await reviseCodingPlanPhase({
+    plan: initial.plan,
+    feedback: 'Add keyboard shortcuts for task navigation',
+    session: initial.session,
+    orchestration,
+    activeModelId: 'demo-sandbox',
+    effort: 'medium',
+    agent: TEST_AGENT,
+    keys: {},
+    dynamicModels: [],
+    manualModelOverrides: [],
+    allowLocalTools: false,
+    servers: [],
+    confirmBeforeWrite: true,
+    alwaysAllowedTools: [],
+    signal: new AbortController().signal,
+    callbacks: {
+      onPlanUpdated: () => {},
+      onSessionUpdated: () => {},
+      onTextDelta: () => {},
+      onReasoningDelta: () => {},
+      onToolCallsUpdated: () => {},
+      onFallbackNotice: () => {},
+      requestApproval: async () => 'approve',
+      onAlwaysAllowTool: () => {},
+      getServerSecrets: async () => ({}),
+      saveServerSecrets: async () => {},
+    },
+  });
+
+  assert.equal(revised.plan.phase, 'awaiting_approval');
+  assert.deepEqual(revised.plan.revisionHistory, ['Add keyboard shortcuts for task navigation']);
+  assert.ok(revised.plan.requirements.some((r) => r.text.includes('keyboard shortcuts')));
+  assert.equal(revised.session.files['styles.css']?.content, 'body { margin: 0; }');
+  assert.ok(revised.session.checkpoints.some((cp) => cp.id === 'cp_initial'));
+});
+
+test('runCodingExecutionPhase runs disjoint tasks concurrently, pauses cleanly, resumes checkpoints, and inspects Phase 4 review', async () => {
+  const keys: ProviderKeys = { nvidia: 'nvapi-live-test-key' };
+  const nimRows = [{ id: 'moonshotai/kimi-k3.1-pro' }];
+
+  let inFlightTasks = 0;
+  let maxConcurrentTasks = 0;
+  let reviewerSeen = false;
+  const abortedOnceController = new AbortController();
+
+  const mockFetch: typeof fetch = async (url, init) => {
+    if (!init?.method || init.method === 'GET') {
+      return Response.json({ data: nimRows });
+    }
+    const body = JSON.parse(String(init.body ?? '{}')) as {
+      messages?: Array<{ role: string; content: string }>;
+    };
+    const userMsg = body.messages?.filter((m) => m.role === 'user').map((m) => m.content).join('\n') ?? '';
+
+    if (userMsg.includes('[PHASE 4 — FINAL CODE REVIEW & VERIFICATION AUDIT]')) {
+      reviewerSeen = true;
+      return Response.json({
+        choices: [{ message: { role: 'assistant', content: 'APPROVE: All HTML and CSS files verified cleanly.' } }],
+      });
+    }
+
+    inFlightTasks += 1;
+    maxConcurrentTasks = Math.max(maxConcurrentTasks, inFlightTasks);
+    await new Promise((r) => setTimeout(r, 20));
+    inFlightTasks -= 1;
+
+    if (userMsg.includes('Current Task: Create app.js') && !abortedOnceController.signal.aborted) {
+      // Abort right when dependent task 3 starts so we can test pause + resume
+      abortedOnceController.abort();
+      throw new DOMException('Paused by user', 'AbortError');
+    }
+
+    const targetFile = userMsg.includes('styles.css')
+      ? 'styles.css'
+      : userMsg.includes('app.js')
+        ? 'app.js'
+        : 'index.html';
+    const content =
+      targetFile === 'styles.css'
+        ? 'body { margin: 0; font-family: sans-serif; }'
+        : targetFile === 'app.js'
+          ? 'document.addEventListener("DOMContentLoaded", () => {});'
+          : '<!DOCTYPE html><html><head><title>Wave</title><link rel="stylesheet" href="./styles.css" /></head><body><script src="./app.js" defer></script></body></html>';
+
+    return Response.json({
+      choices: [
+        {
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              {
+                id: `call_${targetFile}`,
+                type: 'function',
+                function: {
+                  name: 'srv_workspace__write_file',
+                  arguments: JSON.stringify({ path: targetFile, content }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  };
+
+  // Second turn after tool call returns final task summary
+  let requestCounter = 0;
+  const waveFetch: typeof fetch = async (url, init) => {
+    if (!init?.method || init.method === 'GET') return mockFetch(url, init);
+    const body = JSON.parse(String(init.body ?? '{}')) as {
+      messages?: Array<{ role: string; content?: string }>;
+    };
+    const hasToolResult = body.messages?.some((m) => m.role === 'tool');
+    if (hasToolResult) {
+      return Response.json({
+        choices: [{ message: { role: 'assistant', content: 'Task written and checked.' } }],
+      });
+    }
+    requestCounter += 1;
+    return mockFetch(url, init);
+  };
+
+  const { models, validation } = await syncLiveProviderModels(keys, waveFetch);
+  const orchestration: CodeOrchestrationSettings = {
+    mode: 'single',
+    roles: {
+      architect: 'moonshotai/kimi-k3.1-pro',
+      coder: 'moonshotai/kimi-k3.1-pro',
+      reviewer: 'moonshotai/kimi-k3.1-pro',
+    },
+    autoRun: false,
+  };
+
+  const plan = parseCodingPlanFromText(
+    JSON.stringify({
+      summary: 'Build parallel wave app',
+      requirements: ['HTML entry', 'CSS theme', 'JS logic'],
+      fileManifest: [
+        { path: 'index.html', action: 'create', purpose: 'Entry HTML' },
+        { path: 'styles.css', action: 'create', purpose: 'Stylesheet' },
+        { path: 'app.js', action: 'create', purpose: 'Logic' },
+      ],
+      tasks: [
+        { id: 't1', title: 'Create index.html', targetFiles: ['index.html'], verificationCheck: 'Valid HTML' },
+        { id: 't2', title: 'Create styles.css', targetFiles: ['styles.css'], verificationCheck: 'Valid CSS' },
+        { id: 't3', title: 'Create app.js', targetFiles: ['app.js'], dependsOn: ['t1', 't2'], verificationCheck: 'Valid JS' },
+      ],
+    }),
+    'Build parallel wave app',
+    false,
+    {}
+  );
+
+  const callbacks = {
+    onPlanUpdated: () => {},
+    onSessionUpdated: () => {},
+    onTextDelta: () => {},
+    onReasoningDelta: () => {},
+    onToolCallsUpdated: () => {},
+    onFallbackNotice: () => {},
+    requestApproval: async () => 'approve' as const,
+    onAlwaysAllowTool: () => {},
+    getServerSecrets: async () => ({}),
+    saveServerSecrets: async () => {},
+  };
+
+  // Run until paused on t3
+  const pausedRes = await runCodingExecutionPhase({
+    plan,
+    session: createInitialCodingSession(),
+    orchestration,
+    activeModelId: 'moonshotai/kimi-k3.1-pro',
+    effort: 'low',
+    agent: TEST_AGENT,
+    keys,
+    dynamicModels: models,
+    providerValidation: validation,
+    manualModelOverrides: [],
+    allowLocalTools: false,
+    servers: [],
+    confirmBeforeWrite: true,
+    alwaysAllowedTools: [],
+    signal: abortedOnceController.signal,
+    fetchFn: waveFetch,
+    callbacks,
+  });
+
+  assert.equal(maxConcurrentTasks, 2);
+  assert.equal(pausedRes.stoppedByUser, true);
+  assert.equal(pausedRes.plan.phase, 'paused');
+  assert.equal(pausedRes.plan.tasks[0].status, 'completed');
+  assert.equal(pausedRes.plan.tasks[1].status, 'completed');
+  assert.equal(pausedRes.plan.tasks[2].status, 'pending');
+  assert.ok(pausedRes.session.files['index.html']);
+  assert.ok(pausedRes.session.files['styles.css']);
+
+  const countBeforeResume = requestCounter;
+  const resumedRes = await runCodingExecutionPhase({
+    plan: pausedRes.plan,
+    session: pausedRes.session,
+    orchestration,
+    activeModelId: 'moonshotai/kimi-k3.1-pro',
+    effort: 'low',
+    agent: TEST_AGENT,
+    keys,
+    dynamicModels: models,
+    providerValidation: validation,
+    manualModelOverrides: [],
+    resumeMode: 'resume',
+    allowLocalTools: false,
+    servers: [],
+    confirmBeforeWrite: true,
+    alwaysAllowedTools: [],
+    signal: new AbortController().signal,
+    fetchFn: waveFetch,
+    callbacks,
+  });
+
+  assert.equal(resumedRes.stoppedByUser, false);
+  assert.equal(resumedRes.plan.phase, 'completed');
+  assert.equal(reviewerSeen, true);
+  // Resuming ran only t3 + Phase 4 review (2 LLM calls), never re-running completed t1 & t2
+  assert.equal(requestCounter - countBeforeResume, 2);
+  assert.ok(resumedRes.plan.walkthrough);
+  assert.equal(resumedRes.plan.walkthrough?.filesChanged.length, 3);
+  assert.ok(resumedRes.plan.walkthrough?.checksRun.some((c) => c.name === 'Reviewer inspection' && c.status === 'passed'));
+});
+
+test('parseCodingPlanFromText normalizes file-path dependsOn entries to owning task IDs', () => {
+  const plan = parseCodingPlanFromText(
+    JSON.stringify({
+      summary: 'Normalize file dependencies',
+      requirements: ['HTML', 'CSS', 'JS'],
+      fileManifest: [
+        { path: 'index.html', action: 'create', purpose: 'HTML' },
+        { path: 'styles.css', action: 'create', purpose: 'CSS' },
+        { path: 'app.js', action: 'create', purpose: 'JS' },
+      ],
+      tasks: [
+        { id: 't1', title: 'HTML', targetFiles: ['index.html'], verificationCheck: 'Valid HTML' },
+        { id: 't2', title: 'CSS', targetFiles: ['styles.css'], verificationCheck: 'Valid CSS' },
+        {
+          id: 't3',
+          title: 'JS',
+          targetFiles: ['app.js'],
+          dependsOn: ['index.html', './styles.css', 'nonexistent.txt'],
+          verificationCheck: 'Valid JS',
+        },
+      ],
+    }),
+    'Normalize file dependencies',
+    false,
+    {}
+  );
+
+  assert.deepEqual(plan.tasks[2].dependsOn, ['t1', 't2']);
 });
 

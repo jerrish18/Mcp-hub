@@ -1,9 +1,23 @@
-/** Read provider data lines, including a final frame without a trailing newline. */
+/** Read provider data payloads per SSE event (supports multi-line data frames and final frame without trailing newline). */
 export async function* streamSseData(body: ReadableStream<Uint8Array>, onDone?: () => void): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let eventDataLines: string[] = [];
   let ended = false;
+
+  const flushEvent = (): { done?: boolean; payload?: string } => {
+    if (eventDataLines.length === 0) return {};
+    const joined = eventDataLines.join('\n').trim();
+    eventDataLines = [];
+    if (!joined) return {};
+    if (joined === '[DONE]') {
+      onDone?.();
+      return { done: true };
+    }
+    return { payload: joined };
+  };
+
   try {
     while (!ended) {
       const { value, done } = await reader.read();
@@ -12,13 +26,21 @@ export async function* streamSseData(body: ReadableStream<Uint8Array>, onDone?: 
       const lines = buffer.split(/\r?\n/);
       buffer = done ? '' : lines.pop() ?? '';
       for (const line of lines) {
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (payload === '[DONE]') {
-          onDone?.();
-          return;
+        if (line === '') {
+          const out = flushEvent();
+          if (out.done) return;
+          if (out.payload) yield out.payload;
+          continue;
         }
-        if (payload) yield payload;
+        if (line.startsWith('data:')) {
+          const slice = line.slice(5);
+          eventDataLines.push(slice.startsWith(' ') ? slice.slice(1) : slice);
+        }
+      }
+      if (done) {
+        const out = flushEvent();
+        if (out.done) return;
+        if (out.payload) yield out.payload;
       }
     }
   } finally {

@@ -9,9 +9,11 @@ import {
 } from '../services/llm/agentLoop';
 import {
   createInitialCodingSession,
+  reviseCodingPlanPhase,
   runCodingExecutionPhase,
   runCodingPlanPhase,
 } from '../services/llm/codingOrchestrator';
+import { CLOUD_PROVIDERS } from '../services/llm/freeRegistry';
 import { WorkspaceVfs } from '../services/llm/toolHarness';
 import {
   classifyProviderFailure,
@@ -72,6 +74,7 @@ import type {
   CloudProvider,
   CodeOrchestrationMode,
   CodeOrchestrationSettings,
+  CodingExecutionStyle,
   CodingPlan,
   CodingPlanRequirement,
   CodingRole,
@@ -242,7 +245,13 @@ function readPersistedMeta(scope = 'guest'): PersistedMeta {
               reviewer: mergedSettings.codeOrchestration?.roles?.reviewer ?? null,
             },
             autoRun: Boolean(mergedSettings.codeOrchestration?.autoRun),
+            executionStyle:
+              mergedSettings.codeOrchestration?.executionStyle === 'fast' ||
+              mergedSettings.codeOrchestration?.executionStyle === 'plan'
+                ? mergedSettings.codeOrchestration.executionStyle
+                : 'auto',
           },
+          preferredRoutes: mergedSettings.preferredRoutes ?? {},
         },
         dynamicModels: parsed.dynamicModels ?? [],
         dismissedDefaultServerIds: dismissed,
@@ -394,6 +403,7 @@ export interface HubState {
   pendingFreeModels: string[];
   validateProviderKeysNow: () => Promise<Partial<Record<CloudProvider, ProviderValidationResult>>>;
   toggleManualModelOverride: (modelId: string) => void;
+  setPreferredRoute: (modelId: string, provider: CloudProvider | null) => void;
   recordModelFailure: (modelId: string, err: unknown) => void;
   syncModels: () => Promise<{ count: number; providers: string[]; transient: boolean }>;
   addCustomModel: (provider: ProviderId, modelId: string, label?: string) => void;
@@ -471,13 +481,15 @@ export interface HubState {
   ) => Promise<void>;
 
   // Code Mode Orchestration & Workspace VFS
-  approveCodingPlan: (messageId: string) => Promise<void>;
+  approveCodingPlan: (messageId: string, mode?: 'fresh' | 'resume' | 'retry_failed') => Promise<void>;
+  reviseCodingPlan: (messageId: string, feedback: string) => Promise<void>;
   updateCodingPlanRequirements: (
     messageId: string,
     requirements: CodingPlanRequirement[],
     extraInstruction?: string
   ) => Promise<void>;
   toggleCodeAutoRun: () => void;
+  setCodeExecutionStyle: (style: CodingExecutionStyle) => void;
   setCodeOrchestrationMode: (mode: CodeOrchestrationMode) => void;
   setCodeRoleAssignment: (role: CodingRole, modelId: string | null) => void;
   acceptWorkspaceDiff: (path: string) => Promise<void>;
@@ -493,6 +505,7 @@ export const useHubStore = create<HubState>((set, get) => {
   let catalogRefresh: { keys: ProviderKeys; scope: string; promise: ReturnType<HubState['syncModels']> } | undefined;
   let listChangedSubscribed = false;
   let visibilitySyncBound = false;
+  let routeRefreshBound = false;
 
   const activeScope = () => getAccountScope(get().authUser);
 
@@ -630,6 +643,17 @@ export const useHubStore = create<HubState>((set, get) => {
 
       const finalSnapshot: WorkspaceSnapshot = {
         ...merged,
+        settings: {
+          ...merged.settings,
+          preferredRoutes: localMeta.settings.preferredRoutes ?? merged.settings.preferredRoutes ?? {},
+          codeOrchestration: {
+            ...merged.settings.codeOrchestration,
+            executionStyle:
+              localMeta.settings.codeOrchestration?.executionStyle ??
+              merged.settings.codeOrchestration?.executionStyle ??
+              'auto',
+          },
+        },
         servers: hydratedServers,
         agents: mergeBuiltInAgents(merged.agents),
         conversations: mergedConvs,
@@ -915,6 +939,26 @@ export const useHubStore = create<HubState>((set, get) => {
         }
       }
 
+      if (!routeRefreshBound && typeof window !== 'undefined') {
+        routeRefreshBound = true;
+        window.setInterval(() => {
+          const st = get();
+          if (st.vaultLocked || st.validatingKeys || st.isRunning) return;
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          const now = Date.now();
+          const hasConfiguredKey = CLOUD_PROVIDERS.some(
+            (p) => p !== 'kilo' && hasConfiguredCloudKey(p, st.providerKeys)
+          );
+          if (!hasConfiguredKey) return;
+          const expiringSoon = st.dynamicModels.some((m) =>
+            m.routes?.some((r) => r.expiresAt - now < 3 * 60_000)
+          );
+          if (expiringSoon) {
+            void get().syncModels();
+          }
+        }, 5 * 60_000);
+      }
+
       if (!listChangedSubscribed) {
         listChangedSubscribed = true;
         onMcpListChanged((serverId, kind) => {
@@ -1056,6 +1100,23 @@ export const useHubStore = create<HubState>((set, get) => {
         return {
           settings: { ...s.settings, manualModelOverrides: next },
           modelFailures: nextFailures,
+        };
+      });
+      persist();
+    },
+
+    setPreferredRoute: (modelId, provider) => {
+      const normalized = normalizeModelId(modelId);
+      set((s) => {
+        const nextRoutes = { ...(s.settings.preferredRoutes ?? {}) };
+        if (!provider) {
+          delete nextRoutes[normalized];
+          delete nextRoutes[modelId];
+        } else {
+          nextRoutes[normalized] = provider;
+        }
+        return {
+          settings: { ...s.settings, preferredRoutes: nextRoutes },
         };
       });
       persist();
@@ -1414,13 +1475,14 @@ export const useHubStore = create<HubState>((set, get) => {
         state.agents.find((a) => a.id === agentId) ??
         state.agents[0] ??
         BUILT_IN_AGENTS[0];
-      const hasAnyRealKey = Boolean(
-        state.providerKeys.gemini || state.providerKeys.groq || state.providerKeys.openrouter
+      const hasAnyRealKey = CLOUD_PROVIDERS.some(
+        (provider) => provider !== 'kilo' && hasConfiguredCloudKey(provider, state.providerKeys)
       );
       const available = getAvailableModels(
         state.providerKeys,
         state.dynamicModels,
-        state.settings.manualModelOverrides ?? []
+        state.settings.manualModelOverrides ?? [],
+        state.providerValidation
       );
       const preferred = available.find((model) => model.id === normalizeModelId(agent.defaultModelId));
       const chosenModel = modelId ?? (agent.defaultChatMode === 'coding' ? 'cloud-auto'
@@ -2512,6 +2574,7 @@ export const useHubStore = create<HubState>((set, get) => {
             dynamicModels: get().dynamicModels,
             manualModelOverrides: get().settings.manualModelOverrides ?? [],
             providerValidation: get().providerValidation,
+            preferredRoutes: get().settings.preferredRoutes,
             allowLocalTools: Boolean(get().settings.localModelToolsEnabled),
             servers: get().servers,
             confirmBeforeWrite: options?.autoApproveWrites
@@ -2562,6 +2625,8 @@ export const useHubStore = create<HubState>((set, get) => {
             dynamicModels: get().dynamicModels,
             manualModelOverrides: get().settings.manualModelOverrides ?? [],
             providerValidation: get().providerValidation,
+            preferredRoutes: get().settings.preferredRoutes,
+            resumeMode: 'fresh',
             allowLocalTools: Boolean(get().settings.localModelToolsEnabled),
             servers: get().servers,
             confirmBeforeWrite: options?.autoApproveWrites
@@ -2616,6 +2681,7 @@ export const useHubStore = create<HubState>((set, get) => {
           keys: get().providerKeys,
           dynamicModels: get().dynamicModels,
           manualModelOverrides: get().settings.manualModelOverrides ?? [],
+          preferredRoutes: get().settings.preferredRoutes,
           allowLocalTools: Boolean(get().settings.localModelToolsEnabled),
           servers: get().servers,
           history: llmHistory,
@@ -2782,7 +2848,7 @@ export const useHubStore = create<HubState>((set, get) => {
       }
     },
 
-    approveCodingPlan: async (messageId) => {
+    approveCodingPlan: async (messageId, resumeMode = 'fresh') => {
       if (get().isRunning) return;
       const scope = activeScope();
       const state = get();
@@ -2848,6 +2914,8 @@ export const useHubStore = create<HubState>((set, get) => {
           dynamicModels: get().dynamicModels,
           manualModelOverrides: get().settings.manualModelOverrides ?? [],
           providerValidation: get().providerValidation,
+          preferredRoutes: get().settings.preferredRoutes,
+          resumeMode,
           allowLocalTools: Boolean(get().settings.localModelToolsEnabled),
           servers: get().servers,
           confirmBeforeWrite: get().settings.confirmBeforeWrite,
@@ -3006,6 +3074,183 @@ export const useHubStore = create<HubState>((set, get) => {
       }
     },
 
+    reviseCodingPlan: async (messageId, feedback) => {
+      if (get().isRunning || !feedback.trim()) return;
+      const scope = activeScope();
+      const state = get();
+      const conv = state.conversations.find((c) => c.id === state.activeConversationId);
+      if (!conv) return;
+      const targetMsg = conv.messages.find((m) => m.id === messageId && m.codingPlan);
+      if (!targetMsg?.codingPlan) return;
+
+      const agent = state.agents.find((a) => a.id === conv.agentId) ?? state.agents[0];
+      const activeProject = conv.projectId
+        ? state.projects.find((p) => p.id === conv.projectId) ?? null
+        : null;
+      const orchestration: CodeOrchestrationSettings = state.settings.codeOrchestration ?? {
+        mode: 'custom',
+        roles: { architect: null, coder: null, reviewer: null },
+        autoRun: false,
+      };
+      const initialSession: CodingSessionState =
+        conv.codingSession ?? createInitialCodingSession();
+
+      const abortController = new AbortController();
+      set({ isRunning: true, abortController });
+
+      const patchConv = (updater: (c: Conversation) => Conversation) => {
+        let latest: Conversation | undefined;
+        set((s) => ({
+          conversations: s.conversations.map((c) => {
+            if (c.id !== conv.id) return c;
+            latest = updater(c);
+            return latest;
+          }),
+        }));
+        return latest;
+      };
+
+      patchConv((c) => ({
+        ...c,
+        updatedAt: Date.now(),
+        messages: c.messages.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                isStreaming: true,
+                error: undefined,
+                codingPlan: m.codingPlan
+                  ? { ...m.codingPlan, phase: 'planning', updatedAt: Date.now() }
+                  : m.codingPlan,
+              }
+            : m
+        ),
+      }));
+
+      try {
+        const revRes = await reviseCodingPlanPhase({
+          plan: targetMsg.codingPlan,
+          feedback,
+          session: initialSession,
+          orchestration,
+          activeModelId: conv.modelId,
+          effort: conv.effort,
+          agent,
+          project: activeProject,
+          keys: get().providerKeys,
+          dynamicModels: get().dynamicModels,
+          manualModelOverrides: get().settings.manualModelOverrides ?? [],
+          providerValidation: get().providerValidation,
+          preferredRoutes: get().settings.preferredRoutes,
+          allowLocalTools: Boolean(get().settings.localModelToolsEnabled),
+          servers: get().servers,
+          confirmBeforeWrite: get().settings.confirmBeforeWrite,
+          alwaysAllowedTools: get().settings.alwaysAllowedTools,
+          alwaysAllowedRules: get().settings.alwaysAllowedRules ?? [],
+          toolPolicies: get().settings.toolPolicies ?? [],
+          toolOutputBudgetChars: get().settings.toolOutputBudgetChars ?? 8000,
+          signal: abortController.signal,
+          callbacks: {
+            onPlanUpdated: (plan) => {
+              patchConv((c) => ({
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === messageId ? { ...m, codingPlan: plan } : m
+                ),
+              }));
+            },
+            onSessionUpdated: (nextSession) => {
+              patchConv((c) => ({
+                ...c,
+                updatedAt: Date.now(),
+                codingSession: nextSession,
+              }));
+            },
+            onTextDelta: (fullText) => {
+              patchConv((c) => ({
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === messageId ? { ...m, content: fullText } : m
+                ),
+              }));
+            },
+            onReasoningDelta: (fullReasoning) => {
+              patchConv((c) => ({
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === messageId ? { ...m, reasoning: fullReasoning } : m
+                ),
+              }));
+            },
+            onToolCallsUpdated: (toolCalls) => {
+              patchConv((c) => ({
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === messageId ? { ...m, toolCalls } : m
+                ),
+              }));
+            },
+            onFallbackNotice: () => {},
+            requestApproval: async () => 'approve',
+            onAlwaysAllowTool: () => {},
+            getServerSecrets: (srvId) => loadServerSecrets(srvId),
+            saveServerSecrets: async (srvId, updated) => {
+              await saveServerSecrets(srvId, updated);
+            },
+          },
+        });
+
+        const doneConv = patchConv((c) => ({
+          ...c,
+          updatedAt: Date.now(),
+          codingSession: revRes.session,
+          messages: c.messages.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  content: revRes.summaryText,
+                  codingPlan: revRes.plan,
+                  isStreaming: false,
+                }
+              : m
+          ),
+        }));
+        if (doneConv) {
+          await historyDb.saveConversation(doneConv, scope);
+          scheduleRemoteSync();
+        }
+      } catch (err) {
+        const stopped = abortController.signal.aborted;
+        const errMsg = safeErrorMessage(err);
+        const failConv = patchConv((c) => ({
+          ...c,
+          updatedAt: Date.now(),
+          messages: c.messages.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  isStreaming: false,
+                  ...(stopped ? {} : { error: errMsg }),
+                  codingPlan: m.codingPlan
+                    ? { ...m.codingPlan, phase: 'awaiting_approval', updatedAt: Date.now() }
+                    : m.codingPlan,
+                }
+              : m
+          ),
+        }));
+        if (failConv) {
+          await historyDb.saveConversation(failConv, scope);
+          scheduleRemoteSync();
+        }
+      } finally {
+        set({ isRunning: false, abortController: null, pendingApproval: null });
+      }
+    },
+
     updateCodingPlanRequirements: async (messageId, requirements, extraInstruction) => {
       const convId = get().activeConversationId;
       if (!convId) return;
@@ -3061,6 +3306,20 @@ export const useHubStore = create<HubState>((set, get) => {
         codeOrchestration: {
           ...curr,
           autoRun: !curr.autoRun,
+        },
+      });
+    },
+
+    setCodeExecutionStyle: (executionStyle) => {
+      const curr = get().settings.codeOrchestration ?? {
+        mode: 'custom' as const,
+        roles: { architect: null, coder: null, reviewer: null },
+        autoRun: false,
+      };
+      get().updateSettings({
+        codeOrchestration: {
+          ...curr,
+          executionStyle,
         },
       });
     },

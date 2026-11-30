@@ -452,7 +452,7 @@ export function SettingsScreen() {
             <div>
               <div className="text-sm font-medium text-slate-900 dark:text-white">Theme Mode</div>
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                Follows Android system dark theme by default
+                Follows system dark theme by default
               </div>
             </div>
             <div
@@ -493,7 +493,7 @@ export function SettingsScreen() {
                 OLED Pure Black Dark Mode
               </div>
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                True #000000 background for Pixel 8 OLED battery savings
+                True #000000 background for OLED displays
               </div>
             </div>
             <M3Switch
@@ -522,7 +522,7 @@ export function SettingsScreen() {
                   Free-Tier Provider API Keys
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  AES-GCM encrypted locally (expo-secure-store on mobile). Direct HTTPS only.
+                  AES-GCM encrypted locally in browser storage (or SecureStore on mobile); optional PBKDF2 passphrase below. Free tiers remain subject to each provider&apos;s rate and daily limits.
                 </p>
               </div>
             </div>
@@ -1127,15 +1127,18 @@ export function SettingsScreen() {
                 <option value="gemini">Gemini</option>
                 <option value="groq">Groq</option>
                 <option value="openrouter">OpenRouter</option>
-                <option value="nvidia">NVIDIA</option>
-                <option value="kilo">Kilo</option>
+                <option value="nvidia">NVIDIA NIM</option>
+                <option value="kilo">Kilo Gateway</option>
+                <option value="cloudflare">Cloudflare</option>
+                <option value="modelscope">ModelScope</option>
+                <option value="amd">AMD</option>
                 <option value="local">Local (loopback)</option>
               </select>
               <input
                 type="text"
                 value={customSlug}
                 onChange={(e) => setCustomSlug(e.target.value)}
-                placeholder="e.g. openrouter/free or qwen/qwen3.7-plus:free"
+                placeholder="e.g. deepseek-ai/deepseek-v3.2 or gemini-2.5-flash"
                 style={{
                   backgroundColor: 'var(--m3-surface)',
                   borderColor: 'var(--m3-outline)',
@@ -1307,7 +1310,7 @@ export function SettingsScreen() {
             <div>
               <div className="text-sm font-medium text-slate-900 dark:text-white">Haptic feedback</div>
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                Pixel tactile feedback on send, approvals, and toggles
+                Tactile feedback on supported devices during sends, approvals, and toggles
               </div>
             </div>
             <M3Switch

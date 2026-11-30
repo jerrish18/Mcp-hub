@@ -27,6 +27,8 @@ import { CONNECTOR_PRESETS } from '../../config/connectors';
 import { summarizeWorkspaceUsage } from '../../utils/workspaceInsights';
 import { getModelById } from '../../config/models';
 import { buildAgentToolCatalog } from '../../services/llm/agentLoop';
+import { CLOUD_PROVIDERS } from '../../services/llm/freeRegistry';
+import { hasConfiguredCloudKey } from '../../services/llm/provider';
 import { useHubStore } from '../../store/useHubStore';
 import type { McpServerConfig } from '../../types';
 import { BottomSheet } from '../../ui/BottomSheet';
@@ -70,8 +72,11 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
   const activeAgent = agents[0];
   const connectedServers = servers.filter((s) => s.status === 'connected');
   const { tools: activeTools } = buildAgentToolCatalog(activeAgent, servers);
-  const configuredProviderCount = [providerKeys.gemini, providerKeys.groq, providerKeys.openrouter].filter(
-    (k) => Boolean(k?.trim())
+  const readyProviderCount = CLOUD_PROVIDERS.filter((provider) =>
+    hasConfiguredCloudKey(provider, providerKeys)
+  ).length;
+  const keyedProviderCount = CLOUD_PROVIDERS.filter(
+    (provider) => provider !== 'kilo' && hasConfiguredCloudKey(provider, providerKeys)
   ).length;
 
   const usage = summarizeWorkspaceUsage(conversations);
@@ -207,14 +212,16 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
             className="workspace-card dashboard-stat rounded-2xl border p-4 text-left"
           >
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-              <span>LLM API Keys</span>
+              <span>Cloud Providers</span>
               <KeyRound className="w-4 h-4" />
             </div>
             <div className="mt-2 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-              {configuredProviderCount} / 3
+              {readyProviderCount} / {CLOUD_PROVIDERS.length}
             </div>
             <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {configuredProviderCount > 0 ? 'Cloud models active' : 'Set up providers in Settings'}
+              {keyedProviderCount > 0
+                ? `${keyedProviderCount} API key${keyedProviderCount === 1 ? '' : 's'} active`
+                : 'Kilo ready · Add API keys'}
             </div>
           </button>
 
@@ -358,7 +365,7 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
                     backgroundColor: 'var(--m3-surface-container)',
                     borderColor: 'var(--m3-outline)',
                   }}
-                  className="rounded-[24px] border p-4 flex flex-col justify-between gap-4"
+                  className="workspace-card rounded-2xl border p-4 flex flex-col justify-between gap-4"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
@@ -472,7 +479,7 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
               backgroundColor: 'var(--m3-surface-container)',
               borderColor: 'var(--m3-outline)',
             }}
-            className="rounded-[24px] border p-5 space-y-3"
+            className="workspace-card rounded-2xl border p-5 space-y-3"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
@@ -530,7 +537,7 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
               backgroundColor: 'var(--m3-surface-container)',
               borderColor: 'var(--m3-outline)',
             }}
-            className="rounded-[24px] border p-5 space-y-3"
+            className="workspace-card rounded-2xl border p-5 space-y-3"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">

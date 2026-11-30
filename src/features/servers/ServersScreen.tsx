@@ -487,11 +487,41 @@ export function ServersScreen() {
         >
           <div>
             <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-              Quick connect
+              Starter Connectors &amp; Quick Connect
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              1-tap templates prefilled with official endpoints and OAuth 2.1 / Bearer defaults
+              Built-in Workspace Sandbox works offline with 4 starter tools. Tap any preset below to configure a remote HTTPS MCP endpoint.
             </p>
+          </div>
+          <div className="flex flex-wrap gap-2 pb-1">
+            {(['github', 'youtube', 'canva'] as const).map((presetKey) => {
+              const existing = servers.find((s) => s.presetId === presetKey || s.id === `srv_${presetKey}`);
+              const connected = existing?.status === 'connected';
+              const label = presetKey === 'github' ? 'GitHub REST / Copilot' : presetKey === 'youtube' ? 'YouTube Data' : 'Canva Connect';
+              return (
+                <button
+                  key={presetKey}
+                  type="button"
+                  onClick={() => setQuickConnectPreset(presetKey)}
+                  style={
+                    connected
+                      ? {
+                          backgroundColor: 'var(--m3-primary-container)',
+                          color: 'var(--m3-on-primary-container)',
+                          borderColor: 'var(--m3-primary)',
+                        }
+                      : {
+                          backgroundColor: 'var(--m3-surface)',
+                          borderColor: 'var(--m3-outline)',
+                        }
+                  }
+                  className="min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  {connected ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {PRO_WORK_MCP_TEMPLATES.map((tpl) => {
@@ -726,8 +756,11 @@ export function ServersScreen() {
                   </div>
 
                   {srv.lastError && (
-                    <div className="mx-4 mb-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                      {srv.lastError}
+                    <div className="mx-4 mb-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 space-y-1">
+                      <div>{srv.lastError}</div>
+                      <div className="text-[11px] opacity-90">
+                        Check that the endpoint uses HTTPS, allows browser CORS requests (or uses a valid token), then tap Test.
+                      </div>
                     </div>
                   )}
 
@@ -743,12 +776,17 @@ export function ServersScreen() {
                       className="border-t border-slate-200/70 dark:border-slate-800 p-4 space-y-4"
                     >
                       <div>
-                        <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2">
-                          Tools ({srv.tools.length})
-                        </h3>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                          <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                            Discovered Tools ({srv.tools.length})
+                          </h3>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Read-only runs automatically · Write actions ask approval
+                          </span>
+                        </div>
                         {srv.tools.length === 0 ? (
                           <p className="text-xs text-slate-500 dark:text-slate-400">
-                            No tools discovered yet. Tap Test to connect and inspect tools.
+                            No tools discovered yet. Tap Test to connect and preview available tools.
                           </p>
                         ) : (
                           <div className="space-y-1.5">
@@ -769,7 +807,9 @@ export function ServersScreen() {
                                       {tool.name}
                                     </div>
                                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                                      {readOnly ? 'Read-only' : 'Write action'}
+                                      <span className={readOnly ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-400 font-medium'}>
+                                        {readOnly ? 'Read-only (auto-runs)' : 'Write approval required'}
+                                      </span>
                                       {tool.description ? ` · ${tool.description}` : ''}
                                     </div>
                                   </div>

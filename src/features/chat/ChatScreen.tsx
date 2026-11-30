@@ -294,10 +294,13 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     retryToolCall,
     updateSettings,
     approveCodingPlan,
+    reviseCodingPlan,
     updateCodingPlanRequirements,
     toggleCodeAutoRun,
     setCodeOrchestrationMode,
+    setCodeExecutionStyle,
     setCodeRoleAssignment,
+    setPreferredRoute,
     acceptWorkspaceDiff,
     rejectWorkspaceDiff,
     revertWorkspaceCheckpoint,
@@ -414,8 +417,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     ? projects.find((p) => p.id === activeConv.projectId) ?? null
     : null;
   const allCatalogModels = useMemo(
-    () => getAvailableModels(providerKeys, dynamicModels, settings.manualModelOverrides ?? []),
-    [dynamicModels, providerKeys, settings.manualModelOverrides]
+    () => getAvailableModels(providerKeys, dynamicModels, settings.manualModelOverrides ?? [], providerValidation),
+    [dynamicModels, providerKeys, providerValidation, settings.manualModelOverrides]
   );
   const orchestratorModels = useMemo(
     () =>
@@ -841,7 +844,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     };
     const SpeechRec = win.SpeechRecognition ?? win.webkitSpeechRecognition;
     if (!SpeechRec) {
-      setSpeechNotice('Voice dictation unavailable in this browser. Tap your Gboard mic key on Pixel.');
+      setSpeechNotice('Voice dictation is unavailable in this browser. Use your keyboard mic or Chrome/Safari.');
       if (speechTimerRef.current !== null) window.clearTimeout(speechTimerRef.current);
       speechTimerRef.current = window.setTimeout(() => setSpeechNotice(''), 3500);
       return;
@@ -1541,6 +1544,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
               });
             }}
             onSetOrchestrationMode={setCodeOrchestrationMode}
+            onSetExecutionStyle={setCodeExecutionStyle}
             onChooseRole={(role) => {
               setRoleSheet(role);
               void syncModels();
@@ -1888,6 +1892,9 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                     dynamicModels={dynamicModels}
                     isRunning={isRunning}
                     onApprovePlan={(id) => void approveCodingPlan(id)}
+                    onRevisePlan={(id, feedback) => void reviseCodingPlan(id, feedback)}
+                    onResumePlan={(id, mode) => void approveCodingPlan(id, mode)}
+                    onStopRun={stopRun}
                     onUpdateRequirements={(id, reqs, extra) =>
                       void updateCodingPlanRequirements(id, reqs, extra)
                     }
@@ -2788,10 +2795,10 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                       ? 'Ask anything to study, quiz, or outline...'
                       : activeChatMode === 'general'
                         ? 'Message directly...'
-                        : `Ask ${activeAgent.name}... (@ resource, / prompt)`
+                        : `Ask ${activeAgent.name}... (@, /)`
                 }
                 aria-label="Chat message input"
-                className="w-full min-h-[38px] max-h-36 px-1.5 py-1 leading-[22px] bg-transparent text-[15px] text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 resize-none focus:outline-none"
+                className="w-full min-h-[44px] max-h-36 px-1.5 py-1.5 leading-[22px] bg-transparent text-[15px] text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 resize-none focus:outline-none"
               />
 
               {/* Compact Bottom Action Toolbar inside Composer */}
@@ -3046,13 +3053,15 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
             : activeModel.id}
           providerKeys={providerKeys}
           manualModelOverrides={settings.manualModelOverrides ?? []}
+          preferredRoutes={settings.preferredRoutes ?? {}}
           providerValidation={providerValidation}
           modelFailures={modelFailures}
           codingRole={roleSheet ?? undefined}
           roleIsAutomatic={Boolean(roleSheet && !codeOrchestration.roles[roleSheet])}
           catalogRefreshing={validatingKeys}
           onUseAutomatic={roleSheet ? () => setCodeRoleAssignment(roleSheet, null) : undefined}
-          onToggleManualOverride={roleSheet ? undefined : toggleManualModelOverride}
+          onToggleManualOverride={toggleManualModelOverride}
+          onSelectPreferredRoute={setPreferredRoute}
           onSelectModel={roleSheet ? (modelId) => setCodeRoleAssignment(roleSheet, modelId) : setActiveModel}
           onRefresh={syncModels}
           onOpenSettings={onOpenSettings}

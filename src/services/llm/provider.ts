@@ -4,6 +4,7 @@ import type {
   CloudProvider,
   EffortLevel,
   ModelConfig,
+  ModelCostTier,
   ProviderId,
   ProviderKeys,
   ProviderKeyStatus,
@@ -66,6 +67,31 @@ export function isModelManuallyOverridden(modelId: string, manualOverrides: stri
 
 export function isCloudProvider(provider: ProviderId): provider is CloudProvider {
   return provider !== 'local' && provider !== 'demo';
+}
+
+export function getModelCostTier(
+  model: ModelConfig,
+  manualOverrides: string[] = []
+): ModelCostTier {
+  if (model.provider === 'demo' || model.provider === 'local') {
+    return 'zero_cost';
+  }
+  const normalized = normalizeModelId(model.id);
+  const hasVerifiedZeroRoute = Boolean(
+    model.routes?.some((route) => evidenceFor(route)?.canonicalId === normalized)
+  );
+  if (hasVerifiedZeroRoute && !isModelManuallyOverridden(model.id, manualOverrides)) {
+    return 'zero_cost';
+  }
+  if (
+    !hasVerifiedZeroRoute &&
+    (model.provider === 'gemini' || model.provider === 'groq' || model.provider === 'cloudflare') &&
+    model.isFreeTier
+  ) {
+    return 'free_tier_key';
+  }
+  if (hasVerifiedZeroRoute) return 'zero_cost';
+  return model.costTier ?? 'paid_override';
 }
 
 export function hasConfiguredCloudKey(provider: ProviderId, keys: ProviderKeys): boolean {
@@ -178,11 +204,17 @@ export function getAvailableModels(
     const primary = uniqueRoutes.find((route) => route.provider === model.provider) ?? uniqueRoutes[0];
     if (primary) {
       available.set(id, { ...model, id, provider: primary.provider, upstreamModelId: primary.modelId,
-        contextWindow: primary.contextWindow, routes: uniqueRoutes });
+        contextWindow: primary.contextWindow, isFreeTier: true, costTier: 'zero_cost', routes: uniqueRoutes });
     } else if (!prior && isCloudProvider(model.provider) && model.provider !== 'kilo'
       && providerValidation[model.provider]?.status !== 'invalid_key' && hasConfiguredCloudKey(model.provider, keys)
       && isModelManuallyOverridden(id, manualModelOverrides)) {
-      available.set(id, { ...model, id, routes: undefined });
+      const freeTierKeyProvider = model.provider === 'gemini' || model.provider === 'groq' || model.provider === 'cloudflare';
+      available.set(id, {
+        ...model,
+        id,
+        costTier: freeTierKeyProvider && model.isFreeTier ? 'free_tier_key' : 'paid_override',
+        routes: undefined,
+      });
     }
   }
   return [...available.values()];
@@ -344,6 +376,7 @@ export function getFallbackModelCandidates(
     autoFallback?: boolean;
     manualModelOverrides?: string[];
     fallbackModelIds?: string[];
+    preferredRoutes?: Record<string, CloudProvider>;
   } = {},
 ): ModelConfig[] {
   const normalized = normalizeModelId(primaryModelId);
@@ -372,15 +405,35 @@ export function getFallbackModelCandidates(
   const picked = findModelInCatalog(normalized);
   if (picked.provider === 'local' || picked.provider === 'demo') return [picked];
 
-  const rank = (model: ModelConfig) => Math.max(0, ...(model.routes ?? []).map((route) => evidenceFor(route)?.codingScore ?? 0));
+  const rank = (model: ModelConfig) =>
+    Math.max(
+      0,
+      ...(model.routes ?? []).map((route) => {
+        const ev = evidenceFor(route);
+        if (!ev) return 0;
+        return (
+          ev.codingScore * 100 +
+          (route.tools ? 25 : 0) +
+          (route.reasoning ? 15 : 0) +
+          (route.images ? 10 : 0) +
+          Math.min(20, Math.floor((route.contextWindow || 32_000) / 50_000))
+        );
+      })
+    );
   const resolveForModel = (model: ModelConfig, allowCooldownSkip = true): ModelConfig[] => {
     if (model.provider === 'local' || model.provider === 'demo') return [model];
+    const normModelId = normalizeModelId(model.id);
+    const preferredProvider =
+      needs.preferredRoutes?.[normModelId] ?? needs.preferredRoutes?.[model.id];
     const routes = eligibleRoutes(model, keys);
     if (routes.length > 0) {
       return routes
         .filter((route) => (!needs.tools || route.tools) && (!needs.images || route.images)
           && (!allowCooldownSkip || (routeHealth.get(routeKey(route.provider, route.modelId))?.cooldown ?? 0) <= Date.now()))
         .sort((a, b) => {
+          const prefOrder =
+            Number(b.provider === preferredProvider) - Number(a.provider === preferredProvider);
+          if (prefOrder !== 0) return prefOrder;
           const first = routeHealth.get(routeKey(a.provider, a.modelId));
           const second = routeHealth.get(routeKey(b.provider, b.modelId));
           const quotaOrder = Number(first?.remaining === 0) - Number(second?.remaining === 0);
@@ -392,6 +445,7 @@ export function getFallbackModelCandidates(
           upstreamModelId: route.modelId,
           provider: route.provider,
           contextWindow: route.contextWindow,
+          costTier: 'zero_cost',
           supportsThinkingLevel: route.provider === 'gemini' && route.reasoning,
           supportsReasoningEffort:
             (route.provider === 'openrouter' || route.provider === 'nvidia' || route.provider === 'groq' || route.provider === 'modelscope') &&
@@ -548,6 +602,7 @@ export async function streamWithRateLimitFallback(params: {
   keys: ProviderKeys;
   dynamicModels?: ModelConfig[];
   manualModelOverrides?: string[];
+  preferredRoutes?: Record<string, CloudProvider>;
   isProbe?: boolean;
   allowLocalTools?: boolean;
   toolsOptional?: boolean;
@@ -575,6 +630,7 @@ export async function streamWithRateLimitFallback(params: {
       autoFallback: params.chatMode === 'coding',
       manualModelOverrides: params.manualModelOverrides,
       fallbackModelIds: params.fallbackModelIds,
+      preferredRoutes: params.preferredRoutes,
       images: params.messages.some((message) => message.role === 'user'
         ? message.attachments?.some((attachment) => attachment.kind === 'image' && attachment.dataBase64)
         : message.role === 'tool' && message.mediaBlocks?.some((block) => block.type === 'image')),
@@ -721,18 +777,25 @@ export async function validateAllConfiguredProviderKeys(
         seenIds.add(normalizedId);
         const evidence = evidenceFor({ provider, modelId: row.id });
         const upstreamId = row.id !== id ? row.id : resolveUpstreamModelId(provider, id);
+        const isVerifiedFree = Boolean(catalogRoute(provider, row));
+        const freeTierKey = provider === 'gemini' || provider === 'groq' || provider === 'cloudflare';
         discoveredModels.push({
           id,
           ...(upstreamId !== id ? { upstreamModelId: upstreamId } : {}),
           provider,
           label: row.displayName || row.name || formatReadableModelSlug(id),
-          description: `${PROVIDER_INFO[provider].name} catalog model`,
+          description: isVerifiedFree
+            ? `${PROVIDER_INFO[provider].name} verified zero-cost model`
+            : freeTierKey
+              ? `${PROVIDER_INFO[provider].name} API key model (free-tier quota limits apply)`
+              : `${PROVIDER_INFO[provider].name} catalog model`,
           contextWindow: row.context_length ?? row.context_window ?? row.inputTokenLimit ?? 128_000,
           supportsThinkingLevel: provider === 'gemini',
           supportsReasoningEffort: Boolean(
             row.supported_parameters?.includes('reasoning_effort') || evidence?.reasoning
           ),
-          isFreeTier: Boolean(catalogRoute(provider, row)),
+          isFreeTier: isVerifiedFree || freeTierKey,
+          costTier: isVerifiedFree ? 'zero_cost' : freeTierKey ? 'free_tier_key' : 'paid_override',
         });
       }
     }
@@ -765,11 +828,18 @@ export async function syncLiveProviderModels(keys: ProviderKeys, fetchFn: typeof
       const checked = { ...route, tools: route.tools && evidence.tools, images: route.images && evidence.images,
         reasoning: route.reasoning && evidence.reasoning };
       const model = models.get(canonical);
-      if (model) model.routes?.push(checked);
-      else models.set(canonical, {
-        id: canonical, provider, label: row.name?.replace(/\s*\(free\)$/i, '') || formatReadableModelSlug(canonical),
-        description: 'Verified free cloud model', isFreeTier: true, contextWindow: checked.contextWindow, routes: [checked],
-      });
+      if (model) {
+        model.routes?.push(checked);
+        model.contextWindow = Math.max(model.contextWindow, checked.contextWindow);
+      } else {
+        models.set(canonical, {
+          id: canonical, provider, label: row.name?.replace(/\s*\(free\)$/i, '') || formatReadableModelSlug(canonical),
+          description: 'Verified free cloud model', isFreeTier: true, costTier: 'zero_cost',
+          supportsThinkingLevel: checked.provider === 'gemini' && checked.reasoning,
+          supportsReasoningEffort: checked.provider !== 'gemini' && checked.reasoning,
+          contextWindow: checked.contextWindow, routes: [checked],
+        });
+      }
     }
   }
   return { models: [...models.values()], pending, syncedProviders, transientProviders, validation, discoveredModels };
