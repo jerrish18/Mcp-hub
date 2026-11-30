@@ -1,3 +1,5 @@
+import { HubDialog } from '../../ui/HubDialog';
+import { useMediaQuery } from '../../ui/useMediaQuery';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -507,6 +509,7 @@ export function ProCanvasPanel({
     return `<!doctype html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff;">${artifact.code}</body></html>`;
   }, [artifact, isSvgPreview]);
 
+  const docked = useMediaQuery('(min-width: 1200px)');
   if (!open || !artifact) return null;
 
   const supportsResponsivePreview =
@@ -2365,11 +2368,19 @@ export function ProCanvasPanel({
     </div>
   );
 
+  if (!docked) {
+    return (
+      <HubDialog label={artifact.title} className="hub-sheet hub-full-workspace" onClose={onClose}>
+        {panelBody}
+      </HubDialog>
+    );
+  }
+
   return (
     <aside
       aria-label={artifact.title}
       style={{ borderColor: 'var(--m3-outline)' }}
-      className="canvas-pane fixed inset-0 z-50 flex flex-col min-h-0 xl:static xl:inset-auto xl:z-auto xl:w-[58%] xl:shrink-0 xl:border-l"
+      className="canvas-pane flex flex-col min-h-0 w-[54%] shrink-0 border-l"
     >
       {panelBody}
     </aside>

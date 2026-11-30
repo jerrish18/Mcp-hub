@@ -1,3 +1,4 @@
+import { HubDialog } from './HubDialog';
 import React, { useState } from 'react';
 import { ExternalLink, ImageOff, Maximize2, X } from 'lucide-react';
 
@@ -102,13 +103,7 @@ export function StudyImageCard({ url, alt, caption }: StudyImageCardProps) {
       </figure>
 
       {zoomOpen && !failed && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Fullscreen view: ${displayTitle}`}
-          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex flex-col p-4 sm:p-6"
-          onClick={() => setZoomOpen(false)}
-        >
+        <HubDialog label={`Fullscreen view: ${displayTitle}`} className="hub-sheet hub-image p-4 sm:p-6" onClose={() => setZoomOpen(false)}>
           <div className="flex items-center justify-between gap-3 pb-3 text-white">
             <span className="font-display text-sm font-semibold truncate">{displayTitle}</span>
             <button
@@ -131,7 +126,7 @@ export function StudyImageCard({ url, alt, caption }: StudyImageCardProps) {
               className="max-h-full max-w-full rounded-2xl object-contain bg-white p-2 shadow-2xl"
             />
           </div>
-        </div>
+        </HubDialog>
       )}
     </>
   );

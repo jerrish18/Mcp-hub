@@ -128,7 +128,7 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
           <div className="dashboard-hero-content">
             <div className="dashboard-hero-heading">
               <div>
-                <h1>Your AI workspace</h1>
+                <h1>Workspace overview</h1>
                 <p>Work with AI agents, connect MCP tools, and build in Canvas.</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -142,7 +142,7 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
                   onNavigateTab('chat');
                 }} className="dashboard-hero-primary">
                   <MessageSquarePlus aria-hidden="true" className="size-4" />
-                  New Chat
+                  New conversation
                 </button>
               </div>
             </div>
@@ -150,8 +150,8 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
               <input type="text" value={quickPrompt} onChange={(event) => setQuickPrompt(event.target.value)}
                 placeholder="Ask an agent to research, analyze, or build something"
                 aria-label="Quick launch prompt" />
-              <button type="submit" aria-label="Run in Chat" className="dashboard-hero-primary">
-                <span className="hidden sm:inline">Run in Chat</span>
+              <button type="submit" aria-label="Run in Workspace" className="dashboard-hero-primary">
+                <span className="hidden sm:inline">Run in Workspace</span>
                 <ArrowRight aria-hidden="true" className="size-4" />
               </button>
             </form>

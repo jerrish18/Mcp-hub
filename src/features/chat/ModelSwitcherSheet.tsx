@@ -174,8 +174,8 @@ export function ModelSwitcherSheet({
             {busy ? 'Checking provider catalogs…' : 'Add or refresh provider keys to load verified free models.'}
           </p>
         )}
-        {!search && onOpenSettings && (codingRole || !hasCloudModels) && (
-          <button type="button" className="block text-sm font-semibold underline min-h-[44px]" onClick={() => { onClose(); onOpenSettings(); }}>
+        {onOpenSettings && (
+          <button type="button" className="workspace-secondary inline-flex items-center min-h-[44px]" onClick={() => { onClose(); onOpenSettings(); }}>
             Open provider settings
           </button>
         )}

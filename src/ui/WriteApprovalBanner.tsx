@@ -123,14 +123,14 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 8, scale: 0.98 }}
       transition={M3_SPRING}
-      role="alertdialog"
+      role="region"
       aria-label={`Confirm write action ${approval.toolName}`}
       data-testid="write-approval-banner"
       style={{
         backgroundColor: 'var(--m3-surface-container)',
         borderColor: isDestructive ? '#e11d48' : 'var(--m3-outline)',
       }}
-      className="mx-3 sm:mx-6 mb-3 rounded-[24px] border shadow-lg overflow-hidden"
+      className="hub-approval mx-3 sm:mx-6 mb-2 border"
     >
       {/* Risk Tier Header Strip */}
       <div
@@ -190,6 +190,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
           <button
             type="button"
             data-testid="approval-mode-fields"
+            aria-pressed={viewMode === 'fields'}
             onClick={() => handleSwitchMode('fields')}
             style={
               viewMode === 'fields'
@@ -199,7 +200,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
                   }
                 : undefined
             }
-            className="min-h-[30px] px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+            className="min-h-[44px] px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
           >
             <ListChecks className="w-3.5 h-3.5" />
             <span>Fields</span>
@@ -207,6 +208,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
           <button
             type="button"
             data-testid="approval-mode-diff"
+            aria-pressed={viewMode === 'diff'}
             onClick={() => handleSwitchMode('diff')}
             style={
               viewMode === 'diff'
@@ -216,7 +218,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
                   }
                 : undefined
             }
-            className="min-h-[30px] px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+            className="min-h-[44px] px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
           >
             <GitCompareArrows className="w-3.5 h-3.5" />
             <span>Diff</span>
@@ -224,6 +226,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
           <button
             type="button"
             data-testid="approval-mode-json"
+            aria-pressed={viewMode === 'json'}
             onClick={() => handleSwitchMode('json')}
             style={
               viewMode === 'json'
@@ -233,7 +236,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
                   }
                 : undefined
             }
-            className="min-h-[30px] px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+            className="min-h-[44px] px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
           >
             <Code2 className="w-3.5 h-3.5" />
             <span>Raw JSON</span>
@@ -490,7 +493,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
               backgroundColor: isDestructive ? '#e11d48' : 'var(--m3-primary)',
               color: isDestructive ? '#ffffff' : 'var(--m3-on-primary)',
             }}
-            className="min-h-[42px] px-4 py-2 rounded-full text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
           >
             <Check className="w-4 h-4" />
             <span>{isDirty ? 'Approve Edited' : 'Approve & Run'}</span>
@@ -506,7 +509,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
                   backgroundColor: 'var(--m3-surface)',
                   borderColor: 'var(--m3-outline)',
                 }}
-                className="min-h-[42px] px-2.5 rounded-full border text-xs font-medium text-slate-800 dark:text-slate-100"
+                className="min-h-[44px] px-2.5 rounded-full border text-xs font-medium text-slate-800 dark:text-slate-100"
               >
                 <option value="1h">1 hour</option>
                 <option value="24h">24 hours</option>
@@ -521,7 +524,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
                   backgroundColor: 'var(--m3-surface)',
                   borderColor: 'var(--m3-outline)',
                 }}
-                className="min-h-[42px] px-4 py-2 rounded-full border hover:opacity-90 text-slate-900 dark:text-slate-100 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 rounded-full border hover:opacity-90 text-slate-900 dark:text-slate-100 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
               >
                 <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Always allow</span>
@@ -534,7 +537,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
             data-testid="approval-deny-btn"
             onClick={() => setDenyPanelOpen((v) => !v)}
             style={{ backgroundColor: 'var(--m3-surface)' }}
-            className="min-h-[42px] px-3.5 py-2 rounded-full border border-rose-300 dark:border-rose-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
+            className="min-h-[44px] px-3.5 py-2 rounded-full border border-rose-300 dark:border-rose-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
           >
             {denyPanelOpen ? <X className="w-4 h-4" /> : <MessageSquareX className="w-4 h-4" />}
             <span>{denyPanelOpen ? 'Cancel' : 'Deny'}</span>

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
-import { Bot, ChevronRight, Fingerprint, KeyRound, LayoutDashboard, MessageSquare, Server, Settings, UserRound, Workflow } from 'lucide-react';
+import { Bot, ChevronRight, Fingerprint, KeyRound, LayoutDashboard, MessageSquare, Server, Settings, UserRound } from 'lucide-react';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { OnboardingModal } from './features/onboarding/OnboardingModal';
 import { parseMcpAddDeepLink } from './config/connectors';
@@ -9,6 +9,8 @@ import { subscribeGoogleAuth } from './services/auth/appAuth';
 import { startBrowserControlBridge } from './services/control/browserBridge';
 import { useHubStore, type HubTabId } from './store/useHubStore';
 import { CATALOG_TTL } from './services/llm/freeRegistry';
+import { BrandMark } from './ui/BrandMark';
+import { useReducedTransparency } from './ui/appearance';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import { applyPixelThemeVars } from './utils/theme';
 
@@ -18,11 +20,11 @@ const DashboardScreen = lazy(() => import('./features/dashboard/DashboardScreen'
 const ServersScreen = lazy(() => import('./features/servers/ServersScreen').then(module => ({ default: module.ServersScreen })));
 const SettingsScreen = lazy(() => import('./features/settings/SettingsScreen').then(module => ({ default: module.SettingsScreen })));
 const NAV_TABS: Array<{ id: HubTabId; label: string; Icon: typeof MessageSquare }> = [
-  { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
-  { id: 'chat', label: 'Chat', Icon: MessageSquare },
+  { id: 'chat', label: 'Workspace', Icon: MessageSquare },
   { id: 'servers', label: 'Servers', Icon: Server },
   { id: 'agents', label: 'Agents', Icon: Bot },
   { id: 'settings', label: 'Settings', Icon: Settings },
+  { id: 'dashboard', label: 'Overview', Icon: LayoutDashboard },
 ];
 
 export default function App() {
@@ -37,6 +39,7 @@ export default function App() {
     settings,
     setActiveTab,
     setPendingDeepLinkServer,
+    pendingDeepLinkServer,
     setAuthUser,
     continueAsGuest,
     initializeApp,
@@ -54,6 +57,7 @@ export default function App() {
     settings: state.settings,
     setActiveTab: state.setActiveTab,
     setPendingDeepLinkServer: state.setPendingDeepLinkServer,
+    pendingDeepLinkServer: state.pendingDeepLinkServer,
     setAuthUser: state.setAuthUser,
     continueAsGuest: state.continueAsGuest,
     initializeApp: state.initializeApp,
@@ -61,6 +65,13 @@ export default function App() {
     unlockVault: state.unlockVault,
     disconnectAllForBackground: state.disconnectAllForBackground,
   })));
+  const [settingsSection, setSettingsSection] = useState<'providers' | undefined>();
+  const reduceTransparency = useReducedTransparency();
+
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-reduce-transparency', reduceTransparency);
+  }, [reduceTransparency]);
+
   const [vaultPassphrase, setVaultPassphrase] = useState('');
   const [vaultUnlockError, setVaultUnlockError] = useState('');
   const [unlockingVault, setUnlockingVault] = useState(false);
@@ -71,7 +82,6 @@ export default function App() {
     const deepLink = parseMcpAddDeepLink(window.location.href);
     if (deepLink) {
       setPendingDeepLinkServer(deepLink);
-      setActiveTab('servers');
       params.delete('mcphub_add');
       params.delete('add_server');
       params.delete('name');
@@ -91,7 +101,17 @@ export default function App() {
       // ignore unsupported protocol handler environments
     }
     void initializeApp(autostart);
-  }, [initializeApp, setActiveTab, setPendingDeepLinkServer]);
+  }, [initializeApp, setPendingDeepLinkServer]);
+
+  useEffect(() => {
+    if (pendingDeepLinkServer && initialized && !isLocked && !vaultLocked &&
+        (authUser || authGuestMode) && settings.onboardingCompleted) {
+      setActiveTab('servers');
+    }
+  }, [
+    pendingDeepLinkServer, initialized, isLocked, vaultLocked,
+    authUser, authGuestMode, settings.onboardingCompleted, setActiveTab,
+  ]);
 
   useEffect(() => {
     return subscribeGoogleAuth((googleUser) => {
@@ -136,7 +156,6 @@ export default function App() {
     };
   }, [initialized, isLocked, vaultLocked, authUser, authGuestMode]);
 
-  // System + manual theme + Pixel Material You dynamic color sync
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const applyTheme = () => {
@@ -165,9 +184,10 @@ export default function App() {
     return (
       <div
         style={{ backgroundColor: 'var(--m3-surface)' }}
-        className="h-dvh flex items-center justify-center text-slate-600 dark:text-slate-300 text-sm"
+        role="status" className="h-dvh flex flex-col gap-3 items-center justify-center text-slate-600 dark:text-slate-300 text-sm"
       >
-        Initializing MCP Hub...
+        <BrandMark />
+        Opening MCP Hub…
       </div>
     );
   }
@@ -184,7 +204,7 @@ export default function App() {
               backgroundColor: 'var(--m3-surface-container)',
               borderColor: 'var(--m3-outline)',
             }}
-            className="w-full max-w-sm rounded-[28px] border p-6 text-center space-y-5 shadow-xl"
+            className="workspace-card w-full max-w-sm border p-6 text-center space-y-5 shadow-xl"
           >
             <div
               style={{
@@ -248,7 +268,7 @@ export default function App() {
               backgroundColor: 'var(--m3-surface-container)',
               borderColor: 'var(--m3-outline)',
             }}
-            className="w-full max-w-sm rounded-[28px] border p-6 space-y-5 shadow-xl"
+            className="workspace-card w-full max-w-sm border p-6 space-y-5 shadow-xl"
           >
             <div className="text-center space-y-2">
               <div
@@ -319,15 +339,16 @@ export default function App() {
     <ErrorBoundary>
       <MotionConfig reducedMotion="user">
         <div className="workspace-shell">
+          <a className="workspace-skip" href="#workspace-main">Skip to content</a>
           <aside className="workspace-sidebar">
-            <button type="button" className="workspace-brand" onClick={() => setActiveTab('dashboard')} aria-label="MCP Hub Home">
-              <span className="workspace-mark"><Workflow aria-hidden="true" /></span>
+            <button type="button" className="workspace-brand" onClick={() => setActiveTab('chat')} aria-label="MCP Hub Home">
+              <BrandMark />
               <span>MCP Hub</span>
             </button>
             <nav aria-label="Primary navigation" className="workspace-nav">
               {NAV_TABS.map(({ id, label, Icon }) => (
                 <button key={id} type="button" onClick={() => setActiveTab(id)}
-                  aria-current={activeTab === id ? 'page' : undefined}>
+                  aria-label={label} title={label} aria-current={activeTab === id ? 'page' : undefined}>
                   <Icon aria-hidden="true" />
                   <span>{label}</span>
                   {activeTab === id && <ChevronRight aria-hidden="true" className="workspace-nav-chevron" />}
@@ -348,22 +369,22 @@ export default function App() {
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="workspace-topbar">
-              <button type="button" className="workspace-brand lg:hidden" onClick={() => setActiveTab('dashboard')} aria-label="MCP Hub Home">
-                <span className="workspace-mark"><Workflow aria-hidden="true" /></span>
+              <button type="button" className="workspace-brand lg:hidden" onClick={() => setActiveTab('chat')} aria-label="MCP Hub Home">
+                <BrandMark />
                 <span>MCP Hub</span>
               </button>
-              <span className="hidden lg:inline">Workspace</span>
-              <ChevronRight aria-hidden="true" className="hidden size-3.5 lg:inline" />
+              <span className="workspace-breadcrumb">MCP Hub</span>
+              <ChevronRight aria-hidden="true" className="workspace-breadcrumb size-3.5" />
               <span className="workspace-location">{NAV_TABS.find(({ id }) => id === activeTab)?.label}</span>
             </header>
-            <main className="flex-1 min-w-0 min-h-0 overflow-hidden">
+            <main id="workspace-main" tabIndex={-1} className="flex-1 min-w-0 min-h-0 overflow-hidden">
               <Suspense fallback={<div role="status" className="p-6 text-sm">Loading workspace…</div>}>
                 <ErrorBoundary key={activeTab}>
                   {activeTab === 'dashboard' && <DashboardScreen onNavigateTab={setActiveTab} />}
-                  {activeTab === 'chat' && <ChatScreen onOpenSettings={() => setActiveTab('settings')} />}
+                  {activeTab === 'chat' && <ChatScreen onOpenSettings={() => { setSettingsSection('providers'); setActiveTab('settings'); }} />}
                   {activeTab === 'servers' && <ServersScreen />}
                   {activeTab === 'agents' && <AgentsScreen onOpenChat={() => setActiveTab('chat')} />}
-                  {activeTab === 'settings' && <SettingsScreen />}
+                  {activeTab === 'settings' && <SettingsScreen initialSection={settingsSection} onInitialSectionShown={() => setSettingsSection(undefined)} />}
                 </ErrorBoundary>
               </Suspense>
             </main>
@@ -372,7 +393,7 @@ export default function App() {
           <nav aria-label="Mobile navigation" className="workspace-mobile-nav pb-safe">
             {NAV_TABS.map(({ id, label, Icon }) => (
               <button key={id} type="button" onClick={() => setActiveTab(id)}
-                aria-current={activeTab === id ? 'page' : undefined}>
+                aria-label={label} title={label} aria-current={activeTab === id ? 'page' : undefined}>
                 <Icon aria-hidden="true" />
                 <span>{label}</span>
               </button>
@@ -382,7 +403,8 @@ export default function App() {
           {!settings.onboardingCompleted && (
             <OnboardingModal
               onComplete={(tab) => {
-                if (tab) setActiveTab(tab);
+                if (pendingDeepLinkServer) setActiveTab('servers');
+                else if (tab) setActiveTab(tab);
               }}
             />
           )}

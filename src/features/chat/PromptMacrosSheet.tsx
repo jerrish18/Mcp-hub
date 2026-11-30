@@ -298,7 +298,7 @@ export function PromptMacrosSheet({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDeleteMacro(macro.id)}
+                          onClick={() => { if (window.confirm(`Delete the saved prompt “${macro.title}”?`)) onDeleteMacro(macro.id); }}
                           aria-label={`Delete ${macro.title}`}
                           className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-slate-500 hover:text-rose-500"
                         >

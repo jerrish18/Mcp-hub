@@ -9,9 +9,10 @@ import {
   MessageSquare,
   Server,
   ShieldCheck,
-  Workflow,
   Wrench,
 } from 'lucide-react';
+import { BrandMark } from '../../ui/BrandMark';
+import { BottomSheet } from '../../ui/BottomSheet';
 import { PROVIDER_INFO } from '../../config/models';
 import { CLOUD_PROVIDERS, validateProviderKey } from '../../services/llm/freeRegistry';
 import { useHubStore } from '../../store/useHubStore';
@@ -130,31 +131,10 @@ export function OnboardingModal({ onComplete }: OnboardingModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Welcome to MCP Hub"
-    >
-      <div
-        style={{
-          backgroundColor: 'var(--m3-surface-container)',
-          borderColor: 'var(--m3-outline)',
-        }}
-        className="w-full max-w-lg rounded-[18px] border p-5 sm:p-6 shadow-2xl space-y-5 my-auto"
-      >
+    <BottomSheet open title="Welcome to MCP Hub" subtitle={`Step ${step} of 3`}>
+      <div className="space-y-5">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="workspace-mark shrink-0"><Workflow aria-hidden="true" /></span>
-            <div className="min-w-0">
-              <h1 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                Welcome to MCP Hub
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                Step {step} of 3 · Guided setup
-              </p>
-            </div>
-          </div>
+          <BrandMark />
           <button
             type="button"
             onClick={handleUseDemo}
@@ -472,6 +452,6 @@ export function OnboardingModal({ onComplete }: OnboardingModalProps) {
           </div>
         )}
       </div>
-    </div>
+    </BottomSheet>
   );
 }

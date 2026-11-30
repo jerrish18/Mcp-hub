@@ -221,7 +221,7 @@ export function ProjectsModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onDeleteProject(proj.id)}
+                        onClick={() => { if (window.confirm(`Delete the project “${proj.name}”?`)) onDeleteProject(proj.id); }}
                         aria-label={`Delete ${proj.name}`}
                         className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-rose-500 hover:bg-rose-500/10"
                       >

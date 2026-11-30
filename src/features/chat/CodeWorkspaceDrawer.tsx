@@ -1,3 +1,5 @@
+import { HubDialog } from '../../ui/HubDialog';
+import { useMediaQuery } from '../../ui/useMediaQuery';
 import { useMemo, useState } from 'react';
 import {
   Check,
@@ -45,6 +47,7 @@ export function CodeWorkspaceDrawer({
   onRevertCheckpoint,
   onOpenPreviewInCanvas,
 }: CodeWorkspaceDrawerProps) {
+  const docked = useMediaQuery('(min-width: 1200px)');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('files');
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
@@ -93,16 +96,8 @@ export function CodeWorkspaceDrawer({
     { id: 'trace', label: 'Trace', count: traces.length, Icon: Terminal },
   ];
 
-  return (
-    <aside
-      aria-label="Code Workspace"
-      data-testid="code-workspace-drawer"
-      style={{
-        backgroundColor: 'var(--m3-surface)',
-        borderColor: 'var(--m3-outline)',
-      }}
-      className="fixed inset-0 z-40 lg:static lg:inset-auto lg:w-[440px] xl:w-[490px] lg:shrink-0 lg:border-l flex flex-col min-h-0"
-    >
+  const body = (
+    <div data-testid="code-workspace-drawer" className="hub-code-workspace">
       {/* Top Bar */}
       <header
         style={{
@@ -595,6 +590,11 @@ export function CodeWorkspaceDrawer({
           </div>
         )}
       </div>
-    </aside>
+    </div>
+  );
+  return docked ? (
+    <aside aria-label="Code workspace" className="hub-side-workspace">{body}</aside>
+  ) : (
+    <HubDialog label="Code workspace" className="hub-sheet hub-full-workspace" onClose={onClose}>{body}</HubDialog>
   );
 }

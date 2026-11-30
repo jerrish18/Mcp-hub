@@ -1,4 +1,4 @@
-import { WorkspaceCard, WorkspaceHeading, useWorkspaceTheme, workspaceBlue } from '../../ui/workspace';
+import { WorkspaceCard, WorkspaceHeading, useWorkspaceTheme, workspaceLayout } from '../../ui/workspace';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useEffect, useState } from 'react';
 import {
@@ -17,9 +17,17 @@ import {
   pingMcpServer,
 } from '@core/services/mcp/client';
 import { loadServerSecrets, saveServerSecrets } from '@core/services/storage/secureStorage';
-import type { AuthType, McpServerConfig } from '@core/types';
+import type { AuthType, McpServerConfig, ServerStatus } from '@core/types';
 import { runExpoOAuthPkceFlow } from '../../services/auth/expoOAuth';
 import { loadMobilePrefs, saveMobilePrefs } from '../../services/storage/mobilePrefs';
+
+const STATUS_LABELS: Record<ServerStatus, string> = {
+  connected: 'Connected',
+  connecting: 'Connecting',
+  disconnected: 'Disconnected',
+  auth_expired: 'Credentials expired',
+  error: 'Connection failed',
+};
 
 export default function MobileServersScreen() {
   const theme = useWorkspaceTheme();
@@ -170,10 +178,10 @@ export default function MobileServersScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
-      <ScrollView contentContainerStyle={{ padding: 20, gap: 12 }}>
-        <WorkspaceHeading title="MCP Servers" subtitle="Connect remote HTTPS MCP tools and review read/write safety." />
+      <ScrollView contentContainerStyle={workspaceLayout.page} keyboardShouldPersistTaps="handled">
+        <WorkspaceHeading title="Servers" subtitle="Connect MCP servers and choose which tools your workspace can use." />
         {statusMsg ? (
-          <Text style={{ color: theme.accent, fontSize: 13 }}>{statusMsg}</Text>
+          <Text accessibilityLiveRegion="polite" style={{ color: theme.accent, fontSize: 13 }}>{statusMsg}</Text>
         ) : null}
 
         <WorkspaceCard>
@@ -186,6 +194,7 @@ export default function MobileServersScreen() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {PRO_WORK_MCP_TEMPLATES.map((tpl) => (
               <Pressable
+                accessibilityRole="button"
                 key={tpl.presetId}
                 onPress={() => {
                   setNewName(tpl.name);
@@ -264,10 +273,11 @@ export default function MobileServersScreen() {
             }}
           />
           <Pressable
+            accessibilityRole="button"
             onPress={() => void handleAddServer()}
-            style={{ minHeight: 44, justifyContent: 'center', backgroundColor: workspaceBlue, borderRadius: 10, alignItems: 'center' }}
+            style={{ minHeight: 44, justifyContent: 'center', backgroundColor: theme.accent, borderRadius: 10, alignItems: 'center' }}
           >
-            <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Add Server</Text>
+            <Text style={{ color: theme.onAccent, fontWeight: '600' }}>Add Server</Text>
           </Pressable>
         </WorkspaceCard>
 
@@ -296,24 +306,26 @@ export default function MobileServersScreen() {
                 />
               </View>
               <Text style={{ fontSize: 13, color: theme.muted }}>{srv.url}</Text>
-              <Text style={{ fontSize: 12, fontWeight: '600', color: theme.accent }}>
-                {srv.status} · {srv.tools.length - srv.disabledTools.length}/{srv.tools.length} tools
+              <Text style={{ fontSize: 12, fontWeight: '600', color: srv.lastError ? theme.danger : theme.muted }}>
+                {STATUS_LABELS[srv.status]} · {srv.tools.length - srv.disabledTools.length}/{srv.tools.length} tools
                 {srv.protocolVersion ? ` · ${srv.protocolVersion}` : ''}
                 {typeof srv.latencyMs === 'number' && srv.status === 'connected' ? ` · ${srv.latencyMs}ms` : ''}
               </Text>
               {srv.lastError ? (
-                <Text style={{ fontSize: 12, color: '#EF4444' }}>
+                <Text style={{ fontSize: 12, color: theme.danger }}>
                   {srv.lastError} — Verify HTTPS URL and credentials, then tap Test Connection.
                 </Text>
               ) : null}
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 <Pressable
+                  accessibilityRole="button"
                   onPress={() => void handleTest(srv)}
-                  style={{ minHeight: 44, justifyContent: 'center', backgroundColor: workspaceBlue, paddingHorizontal: 14, borderRadius: 10 }}
+                  style={{ minHeight: 44, justifyContent: 'center', backgroundColor: theme.accent, paddingHorizontal: 14, borderRadius: 10 }}
                 >
-                  <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Test Connection</Text>
+                  <Text style={{ color: theme.onAccent, fontWeight: '600' }}>Test Connection</Text>
                 </Pressable>
                 <Pressable
+                  accessibilityRole="button"
                   onPress={() => setExpandedToolsFor(expanded ? null : srv.id)}
                   style={{ minHeight: 44, justifyContent: 'center', backgroundColor: theme.mutedPanel, paddingHorizontal: 14, borderRadius: 10 }}
                 >
@@ -324,25 +336,28 @@ export default function MobileServersScreen() {
                 {srv.status === 'connected' && (
                   <>
                     <Pressable
+                      accessibilityRole="button"
                       onPress={() => void handlePing(srv)}
-                      style={{ minHeight: 44, justifyContent: 'center', backgroundColor: '#0EA5E9', paddingHorizontal: 14, borderRadius: 10 }}
+                      style={{ minHeight: 44, justifyContent: 'center', backgroundColor: theme.mutedPanel, paddingHorizontal: 14, borderRadius: 10 }}
                     >
-                      <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Ping</Text>
+                      <Text style={{ color: theme.text, fontWeight: '600' }}>Ping</Text>
                     </Pressable>
                     <Pressable
+                      accessibilityRole="button"
                       onPress={() => void handleDisconnect(srv)}
-                      style={{ minHeight: 44, justifyContent: 'center', backgroundColor: '#475569', paddingHorizontal: 14, borderRadius: 10 }}
+                      style={{ minHeight: 44, justifyContent: 'center', backgroundColor: theme.mutedPanel, paddingHorizontal: 14, borderRadius: 10 }}
                     >
-                      <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Disconnect</Text>
+                      <Text style={{ color: theme.text, fontWeight: '600' }}>Disconnect</Text>
                     </Pressable>
                   </>
                 )}
                 {srv.authType === 'oauth_pkce' && (
                   <Pressable
+                    accessibilityRole="button"
                     onPress={() => void runExpoOAuthPkceFlow({ serverUrl: srv.url })}
                     style={{ minHeight: 44, justifyContent: 'center', backgroundColor: '#0F172A', paddingHorizontal: 14, borderRadius: 10 }}
                   >
-                    <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>OAuth Sign-In</Text>
+                    <Text style={{ color: theme.onAccent, fontWeight: '600' }}>OAuth Sign-In</Text>
                   </Pressable>
                 )}
               </View>

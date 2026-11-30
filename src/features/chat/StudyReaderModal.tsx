@@ -1,5 +1,5 @@
+import { HubDialog } from '../../ui/HubDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   BookOpen,
   Check,
@@ -28,7 +28,6 @@ import {
   stripMarkdownForSpeech,
   type MarkdownBlock,
 } from '../../utils/markdownParser';
-import { M3_EMPHASIZED_EASE } from '../../utils/motion';
 
 export type ReaderTheme = 'warm_paper' | 'daylight' | 'night_slate';
 export type ReaderFontSize = 'compact' | 'comfortable' | 'large';
@@ -443,18 +442,13 @@ export function StudyReaderModal({
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
       setSpeaking(false);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -503,18 +497,8 @@ export function StudyReaderModal({
   };
 
   return (
-    <motion.div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Study Reader"
-      data-testid="study-reader-modal"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={M3_EMPHASIZED_EASE}
-      style={{ backgroundColor: theme.bg, color: theme.text }}
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden"
-    >
+    <HubDialog label="Study Reader" testId="study-reader-modal" className="hub-sheet hub-reader" onClose={onClose}
+      style={{ backgroundColor: theme.bg, color: theme.text }}>
       {/* Top Distraction-Free Reader Toolbar */}
       <header
         style={{ backgroundColor: theme.surface, borderColor: theme.border }}
@@ -780,6 +764,6 @@ export function StudyReaderModal({
           </div>
         </article>
       </div>
-    </motion.div>
+    </HubDialog>
   );
 }

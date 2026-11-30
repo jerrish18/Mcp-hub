@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { HubDialog } from '../../ui/HubDialog';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BookOpen,
@@ -54,22 +55,11 @@ export function CommandPaletteModal({
   onOpenCanvas,
 }: CommandPaletteModalProps) {
   const [query, setQuery] = useState('');
-  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setQuery('');
-    inputRef.current?.focus();
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [open, onClose]);
 
   const actions = useMemo<CommandPaletteAction[]>(() => {
     const list: CommandPaletteAction[] = [
@@ -220,97 +210,81 @@ export function CommandPaletteModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Command Palette"
-      data-testid="command-palette-modal"
-      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-start justify-center p-4 pt-14 sm:pt-20"
-      onClick={onClose}
-    >
+    <HubDialog label="Command Palette" testId="command-palette-modal" className="hub-sheet hub-command" onClose={onClose}>
       <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          backgroundColor: 'var(--m3-surface)',
-          borderColor: 'var(--m3-outline)',
-        }}
-        className="w-full max-w-xl rounded-[18px] border shadow-xl overflow-hidden flex flex-col max-h-[75dvh]"
+        style={{ borderColor: 'var(--m3-outline)' }}
+        className="px-4 py-3 border-b flex items-center gap-2.5"
       >
-        <div
-          style={{ borderColor: 'var(--m3-outline)' }}
-          className="px-4 py-3 border-b flex items-center gap-2.5"
+        <Search className="w-4 h-4 text-slate-400 shrink-0" />
+        <input
+          data-dialog-focus
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && filtered[0]) {
+              e.preventDefault();
+              filtered[0].run();
+              onClose();
+            }
+          }}
+          aria-label="Search commands"
+          placeholder="Search commands, projects, or macros"
+          className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 dark:text-white focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close command palette"
+          className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white"
         >
-          <Search className="w-4 h-4 text-slate-400 shrink-0" />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && filtered[0]) {
-                e.preventDefault();
-                filtered[0].run();
-                onClose();
-              }
-            }}
-            aria-label="Search commands"
-            placeholder="Search commands, projects, or macros"
-            className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 dark:text-white focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close command palette"
-            className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {filtered.length === 0 ? (
-            <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-              No matching commands, macros, or resources.
-            </div>
-          ) : (
-            filtered.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`cmd-item-${item.id}`}
-                onClick={() => {
-                  item.run();
-                  onClose();
-                }}
-                className="w-full min-h-[48px] px-3 py-2 rounded-2xl text-left flex items-center justify-between gap-3 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span
-                    style={{
-                      backgroundColor: 'var(--m3-primary-container)',
-                      color: 'var(--m3-on-primary-container)',
-                    }}
-                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-                  >
-                    {renderIcon(item)}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                      {item.title}
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {item.subtitle}
-                    </div>
+      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+        {filtered.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            No matching commands, macros, or resources.
+          </div>
+        ) : (
+          filtered.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              data-testid={`cmd-item-${item.id}`}
+              onClick={() => {
+                item.run();
+                onClose();
+              }}
+              className="w-full min-h-[48px] px-3 py-2 rounded-2xl text-left flex items-center justify-between gap-3 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  style={{
+                    backgroundColor: 'var(--m3-primary-container)',
+                    color: 'var(--m3-on-primary-container)',
+                  }}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                >
+                  {renderIcon(item)}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                    {item.title}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {item.subtitle}
                   </div>
                 </div>
-                <span className="text-[10px] font-medium text-slate-400 shrink-0">
-                  {item.group}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
+              </div>
+              <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                {item.group}
+              </span>
+            </button>
+          ))
+        )}
       </div>
-    </div>
+    </HubDialog>
   );
 }

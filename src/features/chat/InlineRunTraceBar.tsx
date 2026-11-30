@@ -129,7 +129,7 @@ export function InlineRunTraceBar({
           className="min-h-[34px] px-2.5 rounded-full text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 transition-colors"
         >
           <Wrench className="w-3 h-3" />
-          <span>Waterfall</span>
+          <span>Run details</span>
         </button>
       </div>
 

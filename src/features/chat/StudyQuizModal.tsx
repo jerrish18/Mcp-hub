@@ -1,3 +1,4 @@
+import { HubDialog } from '../../ui/HubDialog';
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -35,14 +36,6 @@ export function StudyQuizModal({
     setCurrentIdx(0);
   }, [questions, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -75,20 +68,8 @@ export function StudyQuizModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Practice Quiz"
-      data-testid="study-quiz-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
-    >
-      <div
-        style={{
-          backgroundColor: 'var(--m3-surface-container)',
-          borderColor: 'var(--m3-outline)',
-        }}
-        className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-[28px] border p-5 sm:p-6 shadow-2xl space-y-5"
-      >
+    <HubDialog label="Practice Quiz" testId="study-quiz-modal" className="hub-sheet" onClose={onClose}>
+      <div className="hub-sheet-body space-y-5" tabIndex={-1} data-dialog-focus>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <span
@@ -292,6 +273,6 @@ export function StudyQuizModal({
           </div>
         )}
       </div>
-    </div>
+    </HubDialog>
   );
 }

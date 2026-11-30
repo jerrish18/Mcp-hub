@@ -1,5 +1,5 @@
 import { ChatReply } from '../../ui/ChatReply';
-import { useWorkspaceTheme, workspaceBlue } from '../../ui/workspace';
+import { useWorkspaceTheme, WorkspaceMark, workspaceLayout } from '../../ui/workspace';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -12,13 +12,14 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import {
   ArrowUp,
   Check,
   ChevronDown,
+  Cpu,
   FolderCode,
-  MessageSquare,
   Mic,
   MicOff,
   Pause,
@@ -28,7 +29,7 @@ import {
   Square,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { fetch as expoFetch } from 'expo/fetch';
 import {
   classifyProviderFailure,
@@ -161,6 +162,9 @@ const DEFAULT_ORCHESTRATION: CodeOrchestrationSettings = DEFAULT_SETTINGS.codeOr
 };
 
 export default function MobileChatScreen() {
+  const router = useRouter();
+  const { width } = useWindowDimensions();
+  const dockWorkspace = width >= 960;
   const params = useLocalSearchParams<{ sharedText?: string }>();
   const [agents, setAgents] = useState<AgentProfile[]>(BUILT_IN_AGENTS);
   const [selectedAgentId, setSelectedAgentId] = useState<string>(BUILT_IN_AGENTS[0].id);
@@ -178,6 +182,7 @@ export default function MobileChatScreen() {
   const [workspaceTab, setWorkspaceTab] = useState<'files' | 'diffs' | 'trace'>('files');
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [revisionDrafts, setRevisionDrafts] = useState<Record<string, string>>({});
+  const [modelQuery, setModelQuery] = useState('');
   const [showUnavailableModels, setShowUnavailableModels] = useState(false);
   const catalogKeys = useRef<ProviderKeys>({});
   const [cloudModels, setCloudModels] = useState<ModelConfig[]>([]);
@@ -999,6 +1004,16 @@ export default function MobileChatScreen() {
   );
   const theme = useWorkspaceTheme(Boolean(settings.oledDark));
   const isDark = theme.dark;
+  const query = modelQuery.trim().toLowerCase();
+  const matchesModel = (entry: ModelConfig) => !query || [
+    entry.label, entry.id, ...(entry.id === 'cloud-auto' ? [] : [PROVIDER_INFO[entry.provider].name]),
+    ...(entry.routes ?? []).map(route => PROVIDER_INFO[route.provider].name),
+  ].some(value => value.toLowerCase().includes(query));
+  const visibleModels = (rolePickerTarget
+    ? orchestratorModels.filter(entry => entry.id !== 'cloud-auto')
+    : [...(pickerModels.some(entry => entry.routes?.length) ? [getModelById('cloud-auto')] : []), ...pickerModels])
+    .filter(matchesModel);
+  const visibleUnavailable = unavailableModels.filter(entry => matchesModel(entry.model));
 
   const vfsFiles = Object.values(codingSession?.files ?? {}).sort((a, b) => a.path.localeCompare(b.path));
   const vfsActiveFileCount = vfsFiles.filter((f) => f.status !== 'deleted').length;
@@ -1016,16 +1031,177 @@ export default function MobileChatScreen() {
     ? resolveCodingRoleModel(rolePickerTarget, orchestration, orchestratorModels, model.id).model.id
     : model.id;
 
+  const workspaceDetails = workspaceOpen && (
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+        <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '700', flex: 1 }}>Code workspace</Text>
+        <Pressable accessibilityRole="button" onPress={() => setWorkspaceOpen(false)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
+          <Text style={{ color: theme.text, fontWeight: '600' }}>Close</Text>
+        </Pressable>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 6, padding: 12, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+        {([
+          { id: 'files', label: `Files (${vfsActiveFileCount})` },
+          { id: 'diffs', label: `Diffs & Undo (${vfsDiffs.length})` },
+          { id: 'trace', label: `Trace (${vfsTraces.length})` },
+        ] as const).map((t) => (
+          <Pressable
+            key={t.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: workspaceTab === t.id }}
+            onPress={() => setWorkspaceTab(t.id)}
+            style={{
+              flex: 1,
+              minHeight: 44,
+              justifyContent: 'center',
+              alignItems: 'center',
+              borderRadius: 10,
+              backgroundColor: workspaceTab === t.id ? theme.accentSurface : theme.mutedPanel,
+            }}
+          >
+            <Text style={{ color: workspaceTab === t.id ? theme.onAccentSurface : theme.text, fontSize: 12, fontWeight: '700' }}>
+              {t.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+        {workspaceTab === 'files' && (
+          vfsFiles.length === 0 ? (
+            <Text style={{ color: theme.muted, textAlign: 'center', paddingVertical: 24 }}>
+              No workspace files yet. Run a coding task to inspect or edit files.
+            </Text>
+          ) : (
+            <>
+              {vfsFiles.map((f) => (
+                <Pressable
+                  key={f.path}
+                  onPress={() => setSelectedFilePath(f.path)}
+                  style={{
+                    minHeight: 44,
+                    padding: 12,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: activePreviewFile?.path === f.path ? theme.accent : theme.border,
+                    backgroundColor: theme.panel,
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{f.path}</Text>
+                  <Text style={{ color: theme.muted, fontSize: 12 }}>{f.status}</Text>
+                </Pressable>
+              ))}
+              {activePreviewFile && (
+                <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, gap: 6 }}>
+                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>{activePreviewFile.path}</Text>
+                  <Text style={{ color: theme.text, fontSize: 11, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' }}>
+                    {activePreviewFile.content || '// Empty'}
+                  </Text>
+                </View>
+              )}
+            </>
+          )
+        )}
+
+        {workspaceTab === 'diffs' && (
+          <>
+            {vfsCheckpoints.length > 0 && (
+              <View style={{ gap: 8 }}>
+                <Text style={{ color: theme.text, fontWeight: '700' }}>Checkpoints</Text>
+                {vfsCheckpoints.map((cp) => (
+                  <View
+                    key={cp.id}
+                    style={{
+                      padding: 12,
+                      borderRadius: 12,
+                      backgroundColor: theme.panel,
+                      borderWidth: 1,
+                      borderColor: theme.border,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: theme.text, fontWeight: '600' }}>{cp.label}</Text>
+                      <Text style={{ color: theme.muted, fontSize: 11 }}>{Object.keys(cp.files).length} files</Text>
+                    </View>
+                    <Pressable
+                      disabled={running}
+                      onPress={() => void handleWorkspaceAction((vfs) => vfs.revertCheckpoint(cp.id))}
+                      style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: theme.mutedPanel }}
+                    >
+                      <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12 }}>Undo</Text>
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {vfsDiffs.length === 0 ? (
+              <Text style={{ color: theme.muted, textAlign: 'center', paddingVertical: 24 }}>No pending diffs.</Text>
+            ) : (
+              vfsDiffs.map((d) => (
+                <View
+                  key={d.path}
+                  style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, gap: 8 }}
+                >
+                  <Text style={{ color: theme.text, fontWeight: '700' }}>{d.path} · {d.status}</Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Pressable
+                      disabled={running || d.status === 'accepted'}
+                      onPress={() => void handleWorkspaceAction((vfs) => vfs.acceptDiff(d.path))}
+                      style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#059669' }}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Accept</Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={running}
+                      onPress={() => void handleWorkspaceAction((vfs) => vfs.rejectDiff(d.path))}
+                      style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#DC2626' }}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Reject</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ))
+            )}
+          </>
+        )}
+
+        {workspaceTab === 'trace' && (
+          vfsTraces.length === 0 ? (
+            <Text style={{ color: theme.muted, textAlign: 'center', paddingVertical: 24 }}>No tool traces yet.</Text>
+          ) : (
+            vfsTraces.map((tr) => (
+              <View key={tr.id} style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, gap: 4 }}>
+                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>
+                  {tr.resolvedToolName} · {tr.validationStatus} · {tr.durationMs}ms
+                </Text>
+                <Text style={{ color: tr.isError ? theme.danger : theme.muted, fontSize: 11 }}>
+                  {tr.outputPreview}
+                </Text>
+              </View>
+            ))
+          )
+        )}
+      </ScrollView>
+    </View>
+  );
+
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8, gap: 8,
-        borderBottomWidth: 1, borderBottomColor: theme.border, backgroundColor: theme.panel }}>
+        borderBottomWidth: 1, borderBottomColor: theme.border, backgroundColor: theme.chrome, flexWrap: 'wrap' }}>
         <Pressable accessibilityRole="button" accessibilityLabel={`Agent ${agent.name}, switch agent`}
-          onPress={() => void handleCycleAgent()} style={{ minHeight: 46, flex: 1, minWidth: 0, flexDirection: 'row',
+          onPress={() => void handleCycleAgent()} style={{ minHeight: 46, flex: 1, minWidth: 115, flexDirection: 'row',
             alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 10, backgroundColor: theme.mutedPanel }}>
           <View style={{ flex: 1 }}>
             <Text style={{ color: theme.muted, fontSize: 11 }}>Chat agent</Text>
-            <Text numberOfLines={1} style={{ color: theme.text, fontWeight: '700' }}>{agent.name}</Text>
+            <Text numberOfLines={2} style={{ color: theme.text, fontWeight: '700' }}>{agent.name}</Text>
           </View>
           <ChevronDown color={theme.muted} size={15} />
         </Pressable>
@@ -1062,13 +1238,20 @@ export default function MobileChatScreen() {
       <Pressable accessibilityRole="button" accessibilityLabel="Choose model" disabled={running}
         onPress={() => {
           setRolePickerTarget(null);
+          setModelQuery('');
           setModelPickerOpen(true);
         }}
         style={{ minHeight: 44, paddingHorizontal: 14, backgroundColor: theme.panel, borderBottomWidth: 1,
           borderBottomColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Text numberOfLines={1} style={{ color: theme.muted, flex: 1 }}>
-          {model.routes?.length || model.provider === 'demo' || model.provider === 'local' ? model.label : 'Automatic free model'}
-        </Text>
+        <Cpu size={17} color={theme.accent} />
+        <View style={{ flex: 1, paddingVertical: 5 }}>
+          <Text style={{ color: theme.text, fontWeight: '600' }} numberOfLines={2}>{model.label}</Text>
+          {model.id !== 'cloud-auto' && (
+            <Text style={{ color: theme.muted, fontSize: 12 }} numberOfLines={1}>
+              {PROVIDER_INFO[model.provider].name}
+            </Text>
+          )}
+        </View>
         <ChevronDown color={theme.muted} size={16} />
       </Pressable>
 
@@ -1152,6 +1335,7 @@ export default function MobileChatScreen() {
                   disabled={running}
                   onPress={() => {
                     setRolePickerTarget(role);
+                    setModelQuery('');
                     setModelPickerOpen(true);
                   }}
                   style={{
@@ -1179,8 +1363,8 @@ export default function MobileChatScreen() {
 
       {/* Model & Route Picker Modal */}
       <Modal
-        visible={modelPickerOpen}
-        animationType="slide"
+        visible={modelPickerOpen && !pendingApproval}
+        animationType={theme.reduceMotion ? 'none' : 'slide'}
         onRequestClose={() => {
           setModelPickerOpen(false);
           setRolePickerTarget(null);
@@ -1188,7 +1372,7 @@ export default function MobileChatScreen() {
       >
         <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16 }}>
-            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>
+            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '700', flex: 1 }}>
               {rolePickerTarget ? `Choose ${CODING_ROLE_METADATA[rolePickerTarget].label} Model` : 'Choose AI Model'}
             </Text>
             <Pressable
@@ -1202,16 +1386,26 @@ export default function MobileChatScreen() {
               <Text style={{ color: theme.text, fontWeight: '600' }}>Close</Text>
             </Pressable>
           </View>
+          <View style={[workspaceLayout.page, { paddingVertical: 8 }]}>
+            <TextInput value={modelQuery} onChangeText={setModelQuery} autoCorrect={false}
+              placeholder="Search models or providers" accessibilityLabel="Search models"
+              placeholderTextColor={theme.muted}
+              style={{ minHeight: 44, color: theme.text, borderWidth: 1, borderColor: theme.controlBorder,
+                backgroundColor: theme.panel, paddingHorizontal: 12, borderRadius: 12 }} />
+            <Pressable accessibilityRole="button" onPress={() => {
+              setModelPickerOpen(false);
+              setRolePickerTarget(null);
+              router.navigate({ pathname: '/(tabs)/settings', params: { section: 'providers' } });
+            }} style={{ minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 12,
+              borderRadius: 12, backgroundColor: theme.mutedPanel }}>
+              <Text style={{ color: theme.text, fontWeight: '600' }}>Provider settings</Text>
+            </Pressable>
+          </View>
           <FlatList
-            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8 }}
-            data={
-              rolePickerTarget
-                ? orchestratorModels.filter((m) => m.id !== 'cloud-auto')
-                : [
-                    ...(pickerModels.some((entry) => entry.routes?.length) ? [getModelById('cloud-auto')] : []),
-                    ...pickerModels,
-                  ]
-            }
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={[workspaceLayout.page, { paddingVertical: 8 }]}
+            data={visibleModels}
+            ListEmptyComponent={<Text style={{ color: theme.muted, padding: 8 }}>No available models match this search.</Text>}
             ListHeaderComponent={
               rolePickerTarget ? (
                 <Pressable
@@ -1246,17 +1440,17 @@ export default function MobileChatScreen() {
                 </Pressable>
               ) : null
             }
-            ListFooterComponent={unavailableModels.length ? (
+            ListFooterComponent={visibleUnavailable.length ? (
               <View style={{ paddingVertical: 12, gap: 8 }}>
                 <Pressable accessibilityRole="button" accessibilityState={{ expanded: showUnavailableModels }}
                   onPress={() => setShowUnavailableModels((value) => !value)}
                   style={{ minHeight: 44, justifyContent: 'center' }}>
-                  <Text style={{ color: theme.text, fontWeight: '600' }}>Unavailable / Unverified models ({unavailableModels.length})</Text>
+                  <Text style={{ color: theme.text, fontWeight: '600' }}>Unavailable / Unverified models ({visibleUnavailable.length})</Text>
                 </Pressable>
                 {showUnavailableModels && (
                   <View style={{ gap: 8 }}>
                     <Text style={{ color: theme.muted }}>Models with valid API keys can be enabled manually below.</Text>
-                    {unavailableModels.map((entry) => (
+                    {visibleUnavailable.map((entry) => (
                       <View
                         key={entry.model.id}
                         style={{
@@ -1270,7 +1464,7 @@ export default function MobileChatScreen() {
                       >
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                           <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{entry.model.label}</Text>
-                          <Text style={{ color: entry.status === 'invalid_key' ? '#EF4444' : '#F59E0B', fontSize: 11, fontWeight: '700' }}>
+                          <Text style={{ color: entry.status === 'invalid_key' ? theme.danger : theme.warning, fontSize: 11, fontWeight: '700' }}>
                             {entry.badge}
                           </Text>
                         </View>
@@ -1355,7 +1549,7 @@ export default function MobileChatScreen() {
                       {Math.round(item.contextWindow / 1000)}K ctx · {formatCostTierLabel(costTier)}
                     </Text>
                     {incompatible && (
-                      <Text style={{ color: '#F59E0B', fontSize: 12 }}>
+                      <Text style={{ color: theme.warning, fontSize: 12 }}>
                         This coding role requires tool calling.
                       </Text>
                     )}
@@ -1378,10 +1572,10 @@ export default function MobileChatScreen() {
                               justifyContent: 'center',
                               paddingHorizontal: 10,
                               borderRadius: 8,
-                              backgroundColor: routeActive ? workspaceBlue : theme.mutedPanel,
+                              backgroundColor: routeActive ? theme.accent : theme.mutedPanel,
                             }}
                           >
-                            <Text style={{ color: routeActive ? '#FFFFFF' : theme.text, fontSize: 11, fontWeight: '600' }}>
+                            <Text style={{ color: routeActive ? theme.onAccent : theme.text, fontSize: 11, fontWeight: '600' }}>
                               {PROVIDER_INFO[route.provider].name}
                             </Text>
                           </Pressable>
@@ -1406,453 +1600,296 @@ export default function MobileChatScreen() {
         </SafeAreaView>
       </Modal>
 
-      {/* Mobile Code Workspace Modal */}
-      <Modal visible={workspaceOpen} animationType="slide" onRequestClose={() => setWorkspaceOpen(false)}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: theme.border }}>
-            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Code Workspace</Text>
-            <Pressable accessibilityRole="button" onPress={() => setWorkspaceOpen(false)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
-              <Text style={{ color: theme.text, fontWeight: '600' }}>Close</Text>
-            </Pressable>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 6, padding: 12, borderBottomWidth: 1, borderBottomColor: theme.border }}>
-            {([
-              { id: 'files', label: `Files (${vfsActiveFileCount})` },
-              { id: 'diffs', label: `Diffs & Undo (${vfsDiffs.length})` },
-              { id: 'trace', label: `Trace (${vfsTraces.length})` },
-            ] as const).map((t) => (
-              <Pressable
-                key={t.id}
-                onPress={() => setWorkspaceTab(t.id)}
+      {!dockWorkspace && (
+        <Modal visible={workspaceOpen && !pendingApproval} animationType={theme.reduceMotion ? 'none' : 'slide'}
+          onRequestClose={() => setWorkspaceOpen(false)}>
+          <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
+            {workspaceDetails}
+          </SafeAreaView>
+        </Modal>
+      )}
+
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, flexDirection: 'row' }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <FlatList
+            ref={threadRef}
+            data={messages}
+            keyboardShouldPersistTaps="handled"
+            onScroll={({ nativeEvent: { contentSize, layoutMeasurement, contentOffset } }) => {
+              followLatest.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 64;
+            }}
+            scrollEventThrottle={32}
+            onContentSizeChange={() => {
+              if (followLatest.current && messages.length) threadRef.current?.scrollToEnd({ animated: false });
+            }}
+            keyExtractor={(m) => m.id}
+            contentContainerStyle={workspaceLayout.thread}
+            ListEmptyComponent={
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 24 }}>
+                <WorkspaceMark size={54} />
+                <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 24, fontWeight: '700', textAlign: 'center' }}>
+                  What are we working on?
+                </Text>
+                <Text style={{ color: theme.muted, textAlign: 'center' }}>Start with a task or question for {agent.name}.</Text>
+              </View>
+            }
+            renderItem={({ item }) => {
+              if (item.role === 'user') {
+                return <Text selectable style={{ alignSelf: 'flex-end', maxWidth: '90%', backgroundColor: theme.accent,
+                  color: theme.onAccent, padding: 12, borderRadius: 14, fontSize: 15, lineHeight: 22 }}>{item.content}</Text>;
+              }
+              const plan = item.codingPlan;
+              const isPlanRunning = Boolean(
+                running &&
+                  plan &&
+                  (plan.phase === 'planning' || plan.phase === 'executing' || plan.phase === 'verifying' || plan.phase === 'reviewing')
+              );
+              const canResumePlan = Boolean(!running && plan && (plan.phase === 'paused' || plan.phase === 'failed'));
+              const failedTaskCount = plan?.tasks.filter((t) => t.status === 'failed').length ?? 0;
+
+              return (
+                <View style={{ backgroundColor: theme.panel, padding: 13, borderWidth: 1, borderColor: theme.border,
+                  borderRadius: 15, gap: 10 }}>
+                  <Text style={{ color: theme.muted, fontWeight: '600', fontSize: 12 }}>
+                    {item.role === 'assistant' ? 'Assistant' : 'Workspace'}
+                  </Text>
+                  {item.toolCalls && item.toolCalls.length > 0 && (
+                    <Text style={{ fontSize: 12, lineHeight: 17, color: theme.muted }}>
+                      {item.toolCalls.map((tool) => `${tool.toolName} (${tool.status})`).join(' · ')}
+                    </Text>
+                  )}
+                  {!!item.reasoning && (
+                    <View>
+                      <Pressable accessibilityRole="button" accessibilityState={{ expanded: showReasoning === item.id }}
+                        onPress={() => setShowReasoning(showReasoning === item.id ? null : item.id)}>
+                        <Text style={{ color: theme.muted, paddingVertical: 8 }}>Reasoning details</Text>
+                      </Pressable>
+                      {showReasoning === item.id && <ChatReply content={item.reasoning} theme={theme} />}
+                    </View>
+                  )}
+
+                  {plan && (
+                    <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, gap: 10 }}>
+                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>
+                        {plan.phase.replace('_', ' ')} · {plan.tasks.filter((t) => t.status === 'completed').length}/{plan.tasks.length} tasks
+                      </Text>
+                      <Text style={{ color: theme.text, fontSize: 13 }}>{plan.summary}</Text>
+
+                      {plan.tasks.map((task, idx) => (
+                        <Text key={task.id} style={{ color: task.status === 'failed' ? theme.danger : task.status === 'completed' ? theme.success : theme.muted, fontSize: 12 }}>
+                          {idx + 1}. {task.title} ({task.status}){task.error ? ` — ${task.error}` : ''}
+                        </Text>
+                      ))}
+
+                      {(plan.phase === 'awaiting_approval' || plan.phase === 'paused' || plan.phase === 'failed') && !running && (
+                        <View style={[workspaceLayout.row, { gap: 6 }]}>
+                          <TextInput
+                            value={revisionDrafts[item.id] ?? ''}
+                            onChangeText={(txt) => setRevisionDrafts((prev) => ({ ...prev, [item.id]: txt }))}
+                            placeholder="Ask Architect to revise..."
+                            placeholderTextColor={theme.muted}
+                            style={{
+                              flex: 1,
+                              minHeight: 44,
+                              paddingHorizontal: 10,
+                              borderRadius: 10,
+                              borderWidth: 1,
+                              borderColor: theme.border,
+                              color: theme.text,
+                              backgroundColor: theme.panel,
+                            }}
+                          />
+                          <Pressable
+                            disabled={!(revisionDrafts[item.id] ?? '').trim()}
+                            onPress={() => void handleRevisePlan(item.id, revisionDrafts[item.id] ?? '')}
+                            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: theme.mutedPanel }}
+                          >
+                            <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12 }}>Revise</Text>
+                          </Pressable>
+                        </View>
+                      )}
+
+                      {plan.walkthrough && (
+                        <View style={{ padding: 10, borderRadius: 10, backgroundColor: theme.panel, gap: 4 }}>
+                          <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>Walkthrough & Verification</Text>
+                          <Text style={{ color: theme.muted, fontSize: 12 }}>{plan.walkthrough.summary}</Text>
+                          {plan.walkthrough.checksRun.map((chk, idx) => (
+                            <Text key={idx} style={{ color: chk.status === 'failed' ? '#EF4444' : theme.muted, fontSize: 11 }}>
+                              • {chk.name}: {chk.status.toUpperCase()}
+                            </Text>
+                          ))}
+                          {plan.walkthrough.reviewerNotes ? (
+                            <Text style={{ color: theme.muted, fontSize: 11 }}>Reviewer: {plan.walkthrough.reviewerNotes}</Text>
+                          ) : null}
+                        </View>
+                      )}
+
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                        {plan.phase === 'awaiting_approval' && !running && (
+                          <Pressable
+                            onPress={() => void handleRunCodingExecution(item.id, plan, 'fresh')}
+                            style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: theme.accent }}
+                          >
+                            <Play size={14} color={theme.onAccent} />
+                            <Text style={{ color: theme.onAccent, fontWeight: '700', fontSize: 12 }}>Approve & Build</Text>
+                          </Pressable>
+                        )}
+                        {isPlanRunning && (
+                          <Pressable
+                            onPress={() => abortCtrl?.abort()}
+                            style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#D97706' }}
+                          >
+                            <Pause size={14} color="#FFFFFF" />
+                            <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>Pause</Text>
+                          </Pressable>
+                        )}
+                        {canResumePlan && (
+                          <>
+                            <Pressable
+                              onPress={() => void handleRunCodingExecution(item.id, plan, 'resume')}
+                              style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: theme.accent }}
+                            >
+                              <Play size={14} color={theme.onAccent} />
+                              <Text style={{ color: theme.onAccent, fontWeight: '700', fontSize: 12 }}>Resume</Text>
+                            </Pressable>
+                            {failedTaskCount > 0 && (
+                              <Pressable
+                                onPress={() => void handleRunCodingExecution(item.id, plan, 'retry_failed')}
+                                style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: theme.mutedPanel }}
+                              >
+                                <RotateCcw size={14} color={theme.text} />
+                                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>Retry Failed</Text>
+                              </Pressable>
+                            )}
+                          </>
+                        )}
+                      </View>
+                    </View>
+                  )}
+
+                  {item.content && <ChatReply content={item.content} theme={theme} />}
+                  {item.error && <Text style={{ color: isDark ? '#fca5a5' : '#991b1b', lineHeight: 20 }}>{item.error}</Text>}
+                  {!item.content && !item.error && item.isStreaming && <Text accessibilityLiveRegion="polite" style={{ color: theme.muted }}>Running…</Text>}
+                </View>
+              );
+            }}
+          />
+
+          {pendingApproval && (
+            <View style={{ width: '100%', maxWidth: 760, alignSelf: 'center', gap: 8, padding: 12,
+              backgroundColor: theme.panel, borderTopWidth: 1, borderTopColor: theme.warning }}>
+                <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={{ fontSize: 17, fontWeight: '700', color: theme.text }}>
+                  Waiting for approval
+                </Text>
+                <Text style={{ fontSize: 13, color: isDark ? '#CBD5E1' : '#334155' }}>
+                  {pendingApproval.serverName} · {pendingApproval.toolName}
+                </Text>
+                <ScrollView style={{ maxHeight: 90 }}><Text selectable
+                  style={{
+                    fontSize: 12,
+                    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                    backgroundColor: isDark ? '#020617' : '#F1F5F9',
+                    color: isDark ? '#E2E8F0' : '#0F172A',
+                    padding: 10,
+                    borderRadius: 10,
+                  }}
+                >
+                  {JSON.stringify(pendingApproval.arguments, null, 2)}
+                </Text></ScrollView>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => resolveApproval('deny')}
+                    style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#DC2626' }}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Deny</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => resolveApproval('always_allow')}
+                    style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#0F766E' }}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Always allow</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => resolveApproval('approve')}
+                    style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: theme.accent }}
+                  >
+                    <Text style={{ color: theme.onAccent, fontWeight: '600' }}>Approve once</Text>
+                  </Pressable>
+                </View>
+            </View>
+          )}
+          <View style={{ backgroundColor: theme.panel, borderTopWidth: 1, borderTopColor: theme.border }}>
+            {voiceHint ? (
+              <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
+                <Text style={{ fontSize: 11, color: isDark ? '#93C5FD' : '#1D4ED8' }}>{voiceHint}</Text>
+              </View>
+            ) : null}
+            <View style={workspaceLayout.composer}>
+              <TextInput
+                ref={inputRef}
+                accessibilityLabel="Chat message"
+                value={input}
+                onChangeText={setInput}
+                placeholder={isListening ? 'Listening…' : 'Describe a task…'}
+                placeholderTextColor={theme.muted}
                 style={{
                   flex: 1,
                   minHeight: 44,
+                  paddingHorizontal: 14,
+                  borderRadius: 16,
+                  backgroundColor: theme.panel,
+                  color: theme.text,
+                  borderWidth: 1,
+                  borderColor: theme.controlBorder,
+                }}
+              />
+              <Pressable
+                onPress={() => void handleToggleVoice()}
+                accessibilityRole="button"
+                accessibilityLabel={isListening ? 'Stop microphone' : 'Start microphone'}
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  borderRadius: 16,
+                  backgroundColor: isListening ? '#DC2626' : theme.mutedPanel,
                   justifyContent: 'center',
                   alignItems: 'center',
-                  borderRadius: 10,
-                  backgroundColor: workspaceTab === t.id ? theme.accentSurface : theme.mutedPanel,
+                  paddingHorizontal: 12,
                 }}
               >
-                <Text style={{ color: workspaceTab === t.id ? theme.onAccentSurface : theme.text, fontSize: 12, fontWeight: '700' }}>
-                  {t.label}
-                </Text>
+                {isListening ? <MicOff size={18} color="#ffffff" /> : <Mic size={18} color={theme.text} />}
               </Pressable>
-            ))}
-          </View>
-
-          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-            {workspaceTab === 'files' && (
-              vfsFiles.length === 0 ? (
-                <Text style={{ color: theme.muted, textAlign: 'center', paddingVertical: 24 }}>
-                  No workspace files yet. Run a coding task to inspect or edit files.
-                </Text>
-              ) : (
-                <>
-                  {vfsFiles.map((f) => (
-                    <Pressable
-                      key={f.path}
-                      onPress={() => setSelectedFilePath(f.path)}
-                      style={{
-                        minHeight: 44,
-                        padding: 12,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor: activePreviewFile?.path === f.path ? theme.accent : theme.border,
-                        backgroundColor: theme.panel,
-                        flexDirection: 'row',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{f.path}</Text>
-                      <Text style={{ color: theme.muted, fontSize: 12 }}>{f.status}</Text>
-                    </Pressable>
-                  ))}
-                  {activePreviewFile && (
-                    <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, gap: 6 }}>
-                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>{activePreviewFile.path}</Text>
-                      <Text style={{ color: theme.text, fontSize: 11, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' }}>
-                        {activePreviewFile.content || '// Empty'}
-                      </Text>
-                    </View>
-                  )}
-                </>
-              )
-            )}
-
-            {workspaceTab === 'diffs' && (
-              <>
-                {vfsCheckpoints.length > 0 && (
-                  <View style={{ gap: 8 }}>
-                    <Text style={{ color: theme.text, fontWeight: '700' }}>Checkpoints</Text>
-                    {vfsCheckpoints.map((cp) => (
-                      <View
-                        key={cp.id}
-                        style={{
-                          padding: 12,
-                          borderRadius: 12,
-                          backgroundColor: theme.panel,
-                          borderWidth: 1,
-                          borderColor: theme.border,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                        }}
-                      >
-                        <View style={{ flex: 1 }}>
-                          <Text style={{ color: theme.text, fontWeight: '600' }}>{cp.label}</Text>
-                          <Text style={{ color: theme.muted, fontSize: 11 }}>{Object.keys(cp.files).length} files</Text>
-                        </View>
-                        <Pressable
-                          disabled={running}
-                          onPress={() => void handleWorkspaceAction((vfs) => vfs.revertCheckpoint(cp.id))}
-                          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: theme.mutedPanel }}
-                        >
-                          <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12 }}>Undo</Text>
-                        </Pressable>
-                      </View>
-                    ))}
-                  </View>
-                )}
-
-                {vfsDiffs.length === 0 ? (
-                  <Text style={{ color: theme.muted, textAlign: 'center', paddingVertical: 24 }}>No pending diffs.</Text>
-                ) : (
-                  vfsDiffs.map((d) => (
-                    <View
-                      key={d.path}
-                      style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, gap: 8 }}
-                    >
-                      <Text style={{ color: theme.text, fontWeight: '700' }}>{d.path} · {d.status}</Text>
-                      <View style={{ flexDirection: 'row', gap: 8 }}>
-                        <Pressable
-                          disabled={running || d.status === 'accepted'}
-                          onPress={() => void handleWorkspaceAction((vfs) => vfs.acceptDiff(d.path))}
-                          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#059669' }}
-                        >
-                          <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Accept</Text>
-                        </Pressable>
-                        <Pressable
-                          disabled={running}
-                          onPress={() => void handleWorkspaceAction((vfs) => vfs.rejectDiff(d.path))}
-                          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#DC2626' }}
-                        >
-                          <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Reject</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  ))
-                )}
-              </>
-            )}
-
-            {workspaceTab === 'trace' && (
-              vfsTraces.length === 0 ? (
-                <Text style={{ color: theme.muted, textAlign: 'center', paddingVertical: 24 }}>No tool traces yet.</Text>
-              ) : (
-                vfsTraces.map((tr) => (
-                  <View key={tr.id} style={{ padding: 12, borderRadius: 12, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, gap: 4 }}>
-                    <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>
-                      {tr.resolvedToolName} · {tr.validationStatus} · {tr.durationMs}ms
-                    </Text>
-                    <Text style={{ color: tr.isError ? '#EF4444' : theme.muted, fontSize: 11 }}>
-                      {tr.outputPreview}
-                    </Text>
-                  </View>
-                ))
-              )
-            )}
-          </ScrollView>
-        </SafeAreaView>
-      </Modal>
-
-      <FlatList
-        ref={threadRef}
-        data={messages}
-        keyboardShouldPersistTaps="handled"
-        onScroll={({ nativeEvent: { contentSize, layoutMeasurement, contentOffset } }) => {
-          followLatest.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 64;
-        }}
-        scrollEventThrottle={32}
-        onContentSizeChange={() => {
-          if (followLatest.current && messages.length) threadRef.current?.scrollToEnd({ animated: false });
-        }}
-        keyExtractor={(m) => m.id}
-        contentContainerStyle={{ flexGrow: 1, padding: 18, gap: 12 }}
-        ListEmptyComponent={
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 24 }}>
-            <View style={{ backgroundColor: theme.accentSurface, padding: 12, borderRadius: 14 }}>
-              <MessageSquare color={theme.onAccentSurface} size={22} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={running ? 'Stop generation' : 'Send message'}
+                accessibilityState={{ disabled: !running && !input.trim() }}
+                disabled={!running && !input.trim()}
+                onPress={running ? () => abortCtrl?.abort() : () => void handleSend()}
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  borderRadius: 16,
+                  backgroundColor: running ? '#b91c1c' : input.trim() ? theme.accent : theme.mutedPanel,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  paddingHorizontal: 14,
+                }}
+              >
+                {running ? <Square size={17} color="#FFFFFF" fill="#FFFFFF" />
+                  : <ArrowUp size={21} color={input.trim() ? theme.onAccent : theme.muted} />}
+              </Pressable>
             </View>
-            <Text style={{ color: theme.text, fontSize: 19, fontWeight: '700' }}>Start a conversation</Text>
-            <Text style={{ color: theme.muted, textAlign: 'center' }}>Send a message to {agent.name}.</Text>
           </View>
-        }
-        renderItem={({ item }) => {
-          if (item.role === 'user') {
-            return <Text selectable style={{ alignSelf: 'flex-end', maxWidth: '90%', backgroundColor: workspaceBlue,
-              color: '#FFFFFF', padding: 12, borderRadius: 14, fontSize: 15, lineHeight: 22 }}>{item.content}</Text>;
-          }
-          const plan = item.codingPlan;
-          const isPlanRunning = Boolean(
-            running &&
-              plan &&
-              (plan.phase === 'planning' || plan.phase === 'executing' || plan.phase === 'verifying' || plan.phase === 'reviewing')
-          );
-          const canResumePlan = Boolean(!running && plan && (plan.phase === 'paused' || plan.phase === 'failed'));
-          const failedTaskCount = plan?.tasks.filter((t) => t.status === 'failed').length ?? 0;
-
-          return (
-            <View style={{ backgroundColor: theme.panel, padding: 13, borderWidth: 1, borderColor: theme.border,
-              borderRadius: 15, gap: 10 }}>
-              <Text style={{ color: theme.muted, fontWeight: '600', fontSize: 12 }}>
-                {item.role === 'assistant' ? 'Assistant' : 'Workspace'}
-              </Text>
-              {item.toolCalls && item.toolCalls.length > 0 && (
-                <Text style={{ fontSize: 12, lineHeight: 17, color: theme.muted }}>
-                  {item.toolCalls.map((tool) => `${tool.toolName} (${tool.status})`).join(' · ')}
-                </Text>
-              )}
-              {!!item.reasoning && (
-                <View>
-                  <Pressable accessibilityRole="button" accessibilityState={{ expanded: showReasoning === item.id }}
-                    onPress={() => setShowReasoning(showReasoning === item.id ? null : item.id)}>
-                    <Text style={{ color: theme.muted, paddingVertical: 8 }}>Reasoning details</Text>
-                  </Pressable>
-                  {showReasoning === item.id && <ChatReply content={item.reasoning} theme={theme} />}
-                </View>
-              )}
-
-              {plan && (
-                <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, gap: 10 }}>
-                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>
-                    {plan.phase.replace('_', ' ')} · {plan.tasks.filter((t) => t.status === 'completed').length}/{plan.tasks.length} tasks
-                  </Text>
-                  <Text style={{ color: theme.text, fontSize: 13 }}>{plan.summary}</Text>
-
-                  {plan.tasks.map((task, idx) => (
-                    <Text key={task.id} style={{ color: task.status === 'failed' ? '#EF4444' : theme.muted, fontSize: 12 }}>
-                      {idx + 1}. {task.title} ({task.status}){task.error ? ` — ${task.error}` : ''}
-                    </Text>
-                  ))}
-
-                  {(plan.phase === 'awaiting_approval' || plan.phase === 'paused' || plan.phase === 'failed') && !running && (
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      <TextInput
-                        value={revisionDrafts[item.id] ?? ''}
-                        onChangeText={(txt) => setRevisionDrafts((prev) => ({ ...prev, [item.id]: txt }))}
-                        placeholder="Ask Architect to revise..."
-                        placeholderTextColor={theme.muted}
-                        style={{
-                          flex: 1,
-                          minHeight: 44,
-                          paddingHorizontal: 10,
-                          borderRadius: 10,
-                          borderWidth: 1,
-                          borderColor: theme.border,
-                          color: theme.text,
-                          backgroundColor: theme.panel,
-                        }}
-                      />
-                      <Pressable
-                        disabled={!(revisionDrafts[item.id] ?? '').trim()}
-                        onPress={() => void handleRevisePlan(item.id, revisionDrafts[item.id] ?? '')}
-                        style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: theme.mutedPanel }}
-                      >
-                        <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12 }}>Revise</Text>
-                      </Pressable>
-                    </View>
-                  )}
-
-                  {plan.walkthrough && (
-                    <View style={{ padding: 10, borderRadius: 10, backgroundColor: theme.panel, gap: 4 }}>
-                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>Walkthrough & Verification</Text>
-                      <Text style={{ color: theme.muted, fontSize: 12 }}>{plan.walkthrough.summary}</Text>
-                      {plan.walkthrough.checksRun.map((chk, idx) => (
-                        <Text key={idx} style={{ color: chk.status === 'failed' ? '#EF4444' : theme.muted, fontSize: 11 }}>
-                          • {chk.name}: {chk.status.toUpperCase()}
-                        </Text>
-                      ))}
-                      {plan.walkthrough.reviewerNotes ? (
-                        <Text style={{ color: theme.muted, fontSize: 11 }}>Reviewer: {plan.walkthrough.reviewerNotes}</Text>
-                      ) : null}
-                    </View>
-                  )}
-
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    {plan.phase === 'awaiting_approval' && !running && (
-                      <Pressable
-                        onPress={() => void handleRunCodingExecution(item.id, plan, 'fresh')}
-                        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: workspaceBlue }}
-                      >
-                        <Play size={14} color="#FFFFFF" />
-                        <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>Approve & Build</Text>
-                      </Pressable>
-                    )}
-                    {isPlanRunning && (
-                      <Pressable
-                        onPress={() => abortCtrl?.abort()}
-                        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#D97706' }}
-                      >
-                        <Pause size={14} color="#FFFFFF" />
-                        <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>Pause</Text>
-                      </Pressable>
-                    )}
-                    {canResumePlan && (
-                      <>
-                        <Pressable
-                          onPress={() => void handleRunCodingExecution(item.id, plan, 'resume')}
-                          style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: workspaceBlue }}
-                        >
-                          <Play size={14} color="#FFFFFF" />
-                          <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>Resume</Text>
-                        </Pressable>
-                        {failedTaskCount > 0 && (
-                          <Pressable
-                            onPress={() => void handleRunCodingExecution(item.id, plan, 'retry_failed')}
-                            style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: theme.mutedPanel }}
-                          >
-                            <RotateCcw size={14} color={theme.text} />
-                            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>Retry Failed</Text>
-                          </Pressable>
-                        )}
-                      </>
-                    )}
-                  </View>
-                </View>
-              )}
-
-              {item.content && <ChatReply content={item.content} theme={theme} />}
-              {item.error && <Text style={{ color: isDark ? '#fca5a5' : '#991b1b', lineHeight: 20 }}>{item.error}</Text>}
-              {!item.content && !item.error && item.isStreaming && <Text style={{ color: theme.muted }}>Thinking…</Text>}
-            </View>
-          );
-        }}
-      />
-
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ backgroundColor: theme.panel, borderTopWidth: 1, borderTopColor: theme.border }}>
-        {voiceHint ? (
-          <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
-            <Text style={{ fontSize: 11, color: isDark ? '#93C5FD' : '#1D4ED8' }}>{voiceHint}</Text>
-          </View>
-        ) : null}
-        <View style={{ flexDirection: 'row', padding: 12, gap: 8 }}>
-          <TextInput
-            ref={inputRef}
-            accessibilityLabel="Chat message"
-            value={input}
-            onChangeText={setInput}
-            placeholder={isListening ? 'Listening...' : `Message ${agent.name}...`}
-            placeholderTextColor={theme.muted}
-            style={{
-              flex: 1,
-              minHeight: 44,
-              paddingHorizontal: 14,
-              borderRadius: 16,
-              backgroundColor: theme.panel,
-              color: theme.text,
-              borderWidth: 1,
-              borderColor: theme.border,
-            }}
-          />
-          <Pressable
-            onPress={() => void handleToggleVoice()}
-            accessibilityRole="button"
-            accessibilityLabel={isListening ? 'Stop microphone' : 'Start microphone'}
-            style={{
-              minWidth: 44,
-              minHeight: 44,
-              borderRadius: 16,
-              backgroundColor: isListening ? '#DC2626' : theme.mutedPanel,
-              justifyContent: 'center',
-              alignItems: 'center',
-              paddingHorizontal: 12,
-            }}
-          >
-            {isListening ? <MicOff size={18} color="#ffffff" /> : <Mic size={18} color={theme.text} />}
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={running ? 'Stop generation' : 'Send message'}
-            disabled={!running && !input.trim()}
-            onPress={running ? () => abortCtrl?.abort() : () => void handleSend()}
-            style={{
-              minWidth: 44,
-              minHeight: 44,
-              borderRadius: 16,
-              backgroundColor: running ? '#b91c1c' : input.trim() ? workspaceBlue : theme.mutedPanel,
-              justifyContent: 'center',
-              alignItems: 'center',
-              paddingHorizontal: 14,
-            }}
-          >
-            {running ? <Square size={17} color="#FFFFFF" fill="#FFFFFF" />
-              : <ArrowUp size={21} color={input.trim() ? '#FFFFFF' : theme.muted} />}
-          </Pressable>
         </View>
+        {dockWorkspace && workspaceOpen && (
+          <View style={{ width: Math.min(430, width * .38), borderLeftWidth: 1, borderLeftColor: theme.border, backgroundColor: theme.panel }}>
+            {workspaceDetails}
+          </View>
+        )}
       </KeyboardAvoidingView>
-
-      <Modal visible={Boolean(pendingApproval)} transparent animationType="fade">
-        <View
-          style={{
-            flex: 1,
-            backgroundColor: 'rgba(2, 6, 23, 0.72)',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
-          <View
-            style={{
-              backgroundColor: theme.panel,
-              borderRadius: 20,
-              padding: 18,
-              gap: 12,
-              borderWidth: 1,
-              borderColor: isDark ? '#334155' : '#E2E8F0',
-            }}
-          >
-            <Text style={{ fontSize: 17, fontWeight: '700', color: theme.text }}>
-              Approve Write Action
-            </Text>
-            <Text style={{ fontSize: 13, color: isDark ? '#CBD5E1' : '#334155' }}>
-              {pendingApproval?.serverName} · {pendingApproval?.toolName}
-            </Text>
-            <Text
-              style={{
-                fontSize: 12,
-                fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-                backgroundColor: isDark ? '#020617' : '#F1F5F9',
-                color: isDark ? '#E2E8F0' : '#0F172A',
-                padding: 10,
-                borderRadius: 10,
-              }}
-            >
-              {JSON.stringify(pendingApproval?.arguments ?? {}, null, 2)}
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'flex-end' }}>
-              <Pressable
-                onPress={() => resolveApproval('deny')}
-                style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#DC2626' }}
-              >
-                <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Deny</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => resolveApproval('always_allow')}
-                style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#0F766E' }}
-              >
-                <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Always</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => resolveApproval('approve')}
-                style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: workspaceBlue }}
-              >
-                <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Approve</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
