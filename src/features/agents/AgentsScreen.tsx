@@ -235,7 +235,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
       style={{ backgroundColor: 'var(--m3-surface)' }}
       className="workspace-scroll"
     >
-      <div className="workspace-content">
+      <div className="workspace-content agents-content">
         <div className="workspace-page-heading">
           <div>
             <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
@@ -481,7 +481,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                       {!agent.isBuiltIn && (
                         <button
                           type="button"
-                          onClick={() => deleteAgent(agent.id)}
+                          onClick={() => { if (window.confirm(`Delete the agent “${agent.name}”?`)) deleteAgent(agent.id); }}
                           aria-label={`Delete ${agent.name}`}
                           className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                         >

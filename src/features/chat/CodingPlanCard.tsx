@@ -139,7 +139,7 @@ export function CodingPlanCard({
         backgroundColor: 'var(--m3-surface-container)',
         borderColor: 'var(--m3-outline)',
       }}
-      className="w-full rounded-2xl border p-4 space-y-4 text-slate-900 dark:text-slate-100"
+      className="hub-plan w-full border p-4 space-y-4"
     >
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
@@ -157,7 +157,7 @@ export function CodingPlanCard({
             {plan.phase === 'failed' && (
               <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
             )}
-            <span>{PHASE_LABELS[plan.phase]}</span>
+            <span role="status">{PHASE_LABELS[plan.phase]}</span>
             {plan.executionStyle && (
               <span className="font-normal text-slate-500 dark:text-slate-400">
                 · {plan.executionStyle === 'fast' ? 'Fast Path' : plan.executionStyle === 'plan' ? 'Plan-First' : 'Auto'}

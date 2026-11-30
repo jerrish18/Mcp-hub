@@ -19,11 +19,13 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react';
+import { getModelById, getShortModelName, PROVIDER_INFO } from '../../config/models';
 import type { ModelConfig, RunTrace, RunTraceStep } from '../../types';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { useHubStore } from '../../store/useHubStore';
 import {
   aggregateTraceServerStats,
+  countTraceIssues,
   filterTraceSteps,
   formatDurationCompact,
   formatTraceAsMarkdown,
@@ -42,6 +44,7 @@ export interface ConversationTraceEntry {
 interface RunTraceSheetProps {
   open: boolean;
   trace: RunTrace | null;
+  docked?: boolean;
   messageTitle?: string;
   dynamicModels?: ModelConfig[];
   conversationTraces?: ConversationTraceEntry[];
@@ -110,6 +113,8 @@ export function RunTraceSheet({
   open,
   trace,
   messageTitle,
+  docked,
+  dynamicModels,
   conversationTraces = [],
   onSelectTrace,
   onRetryToolCall,
@@ -229,15 +234,30 @@ export function RunTraceSheet({
     }
   };
 
+  const usedModel = trace && getModelById(trace.usedModelId || trace.primaryModelId, dynamicModels);
+  const latestModelCall = [...allSteps].reverse().find(step => step.kind === 'model_call' && step.provider);
+  const actualProvider = latestModelCall?.kind === 'model_call' ? latestModelCall.provider : undefined;
+  const modelLabel = usedModel ? getShortModelName(usedModel) : undefined;
+  const providerLabel = actualProvider ? PROVIDER_INFO[actualProvider].name : undefined;
+  const status = trace?.stoppedByUser ? 'Stopped'
+    : trace?.isLive ? (allSteps.some(step => step.kind === 'approval_wait' && step.decision === 'pending') ? 'Waiting for approval' : 'Running')
+    : trace?.error ? 'Failed'
+    : trace && countTraceIssues(trace).errors > 0 ? 'Completed with issues' : 'Completed';
+
   return (
     <BottomSheet
       open={open && Boolean(trace)}
       onClose={onClose}
-      title="Execution Run Trace"
-      subtitle={messageTitle || 'Waterfall timeline, model routing & tool replay'}
+      docked={docked}
+      title="Run details"
+      subtitle={messageTitle}
     >
       {trace && (
         <div className="space-y-4">
+          <div className="hub-run-summary">
+            <span className="hub-status" data-state={status} role="status">{status}</span>
+            {modelLabel && <p>{modelLabel}{providerLabel && modelLabel !== providerLabel ? ` · ${providerLabel}` : ''}</p>}
+          </div>
           {/* View Tabs: This Turn vs Conversation Stats */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div
@@ -263,7 +283,7 @@ export function RunTraceSheet({
                 className="min-h-[44px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200"
               >
                 <Activity className="w-3.5 h-3.5" />
-                <span>Turn Waterfall</span>
+                <span>Timeline</span>
               </button>
               <button
                 type="button"

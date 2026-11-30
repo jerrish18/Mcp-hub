@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus, ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Fingerprint } from 'lucide-react-native';
-import { useWorkspaceTheme, workspaceBlue } from '../ui/workspace';
+import { useWorkspaceTheme, WorkspaceAppearance } from '../ui/workspace';
+import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
 import { Stack, useRouter } from 'expo-router';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -16,6 +17,20 @@ setSecureStorageAdapter(expoSecureStorageAdapter);
 const BIOMETRIC_GRACE_MS = 15_000;
 
 export default function RootLayout() {
+  return <WorkspaceAppearance><RootContent /></WorkspaceAppearance>;
+}
+
+function RootContent() {
+  const theme = useWorkspaceTheme();
+  return (
+    <>
+      <StatusBar style={theme.dark ? 'light' : 'dark'} />
+      <WorkspaceNavigation />
+    </>
+  );
+}
+
+function WorkspaceNavigation() {
   const theme = useWorkspaceTheme();
   const router = useRouter();
   const incomingUrl = Linking.useURL();
@@ -182,16 +197,16 @@ export default function RootLayout() {
           Verify your biometrics or device passcode to unlock encrypted API keys and MCP tools.
         </Text>
         {lockError ? (
-          <Text style={{ color: '#EF4444', fontSize: 12, marginBottom: 12, textAlign: 'center' }}>
+          <Text style={{ color: theme.danger, fontSize: 12, marginBottom: 12, textAlign: 'center' }}>
             {lockError}
           </Text>
         ) : null}
         <Pressable
           onPress={() => void handleUnlock()}
           accessibilityRole="button"
-          style={{ backgroundColor: workspaceBlue, paddingHorizontal: 24, paddingVertical: 14, borderRadius: 14 }}
+          style={{ backgroundColor: theme.accent, paddingHorizontal: 24, paddingVertical: 14, borderRadius: 14 }}
         >
-          <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Unlock with Biometrics</Text>
+          <Text style={{ color: theme.onAccent, fontWeight: '600' }}>Unlock with Biometrics</Text>
         </Pressable>
       </View>
     );

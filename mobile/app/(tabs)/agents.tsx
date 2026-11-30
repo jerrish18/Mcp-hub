@@ -1,4 +1,4 @@
-import { WorkspaceHeading, useWorkspaceTheme } from '../../ui/workspace';
+import { WorkspaceHeading, useWorkspaceTheme, workspaceLayout } from '../../ui/workspace';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
@@ -25,8 +25,8 @@ export default function MobileAgentsScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
-      <ScrollView contentContainerStyle={{ padding: 20, gap: 12 }}>
-        <WorkspaceHeading title="Agents" subtitle="Choose the assistant you want to use in Chat." />
+      <ScrollView contentContainerStyle={workspaceLayout.page} keyboardShouldPersistTaps="handled">
+        <WorkspaceHeading title="Agents" subtitle="Choose the assistant you want to use in Workspace." />
         {agents.map((agent) => {
           const active = agent.id === selectedId;
           return (
@@ -35,14 +35,15 @@ export default function MobileAgentsScreen() {
               onPress={() => void handleSelect(agent.id)}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              style={{
+              style={({ pressed }) => ({
                 padding: 16,
-                borderRadius: 16,
+                borderRadius: 20,
+                opacity: pressed ? .78 : 1,
                 backgroundColor: active ? theme.accentSurface : theme.panel,
                 borderWidth: 1,
                 borderColor: active ? theme.accent : theme.border,
-                gap: 6,
-              }}
+                gap: 8,
+              })}
             >
               <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
                 <View style={{ backgroundColor: active ? theme.panel : theme.accentSurface, padding: 8, borderRadius: 9 }}>

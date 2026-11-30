@@ -1,3 +1,4 @@
+import { setReducedTransparency, useReducedTransparency } from '../../ui/appearance';
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -58,7 +59,22 @@ function providerBadgeClasses(status?: ProviderKeyStatus | 'unverified_route'): 
   return 'bg-slate-200/80 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
 }
 
-export function SettingsScreen() {
+export function SettingsScreen({
+  initialSection,
+  onInitialSectionShown,
+}: {
+  initialSection?: 'providers';
+  onInitialSectionShown?: () => void;
+} = {}) {
+  const reducedTransparency = useReducedTransparency();
+
+  useEffect(() => {
+    if (!initialSection) return;
+    const section = document.getElementById(`settings-${initialSection}`);
+    section?.scrollIntoView({ block: 'start' });
+    section?.focus({ preventScroll: true });
+    onInitialSectionShown?.();
+  }, [initialSection, onInitialSectionShown]);
   const {
     authUser,
     syncStatus,
@@ -400,7 +416,7 @@ export function SettingsScreen() {
                 Appearance
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Dynamic color palette & OLED dark surfaces
+                Choose a theme, accent, and surface style.
               </p>
             </div>
           </div>
@@ -413,6 +429,7 @@ export function SettingsScreen() {
                 <button
                   key={key}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => {
                     updateSettings({ accentTheme: key });
                     triggerHaptic(settings.hapticsEnabled, 'light');
@@ -465,6 +482,7 @@ export function SettingsScreen() {
                   <button
                     key={t}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => updateSettings({ theme: t })}
                     style={
                       active
@@ -487,6 +505,14 @@ export function SettingsScreen() {
             </div>
           </div>
 
+          <div className="settings-preference">
+            <div>
+              <div className="text-sm font-medium">Reduce transparency</div>
+              <p className="text-xs text-slate-600 dark:text-slate-300">Use opaque navigation and toolbars on this device.</p>
+            </div>
+            <M3Switch checked={reducedTransparency} ariaLabel="Reduce transparency" onChange={() => setReducedTransparency(!reducedTransparency)} />
+          </div>
+
           <div className="flex items-center justify-between gap-4 min-h-[44px] pt-2 border-t border-slate-200/60 dark:border-slate-800">
             <div>
               <div className="text-sm font-medium text-slate-900 dark:text-white">
@@ -505,7 +531,7 @@ export function SettingsScreen() {
         </motion.section>
 
         {/* Provider API Keys */}
-        <motion.form id="settings-providers"
+        <motion.form id="settings-providers" tabIndex={-1}
           variants={cardStaggerItem}
           onSubmit={handleSaveKeys}
           style={{

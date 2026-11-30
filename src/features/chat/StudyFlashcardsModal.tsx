@@ -1,3 +1,4 @@
+import { HubDialog } from '../../ui/HubDialog';
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -43,7 +44,7 @@ export function StudyFlashcardsModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.defaultPrevented || (e.target instanceof HTMLElement && e.target.closest('button, a, input, textarea, select'))) return;
       if (e.key === ' ') {
         e.preventDefault();
         setFlipped((f) => !f);
@@ -59,7 +60,7 @@ export function StudyFlashcardsModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, deck.length]);
+  }, [open, deck.length]);
 
   if (!open) return null;
 
@@ -107,20 +108,8 @@ export function StudyFlashcardsModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Study Flashcards"
-      data-testid="study-flashcards-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
-    >
-      <div
-        style={{
-          backgroundColor: 'var(--m3-surface-container)',
-          borderColor: 'var(--m3-outline)',
-        }}
-        className="w-full max-w-xl rounded-[28px] border p-5 sm:p-6 shadow-2xl space-y-5"
-      >
+    <HubDialog label="Study Flashcards" testId="study-flashcards-modal" className="hub-sheet" onClose={onClose}>
+      <div className="hub-sheet-body space-y-5" tabIndex={-1} data-dialog-focus>
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -320,6 +309,6 @@ export function StudyFlashcardsModal({
           </div>
         )}
       </div>
-    </div>
+    </HubDialog>
   );
 }

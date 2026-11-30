@@ -4,7 +4,7 @@
     "slug": "mcp-hub",
     "version": "1.0.0",
     "scheme": "mcphub",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "automatic",
     "plugins": [
       "expo-router",
@@ -21,7 +21,7 @@
     "android": {
       "package": "app.mcphub.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#2563EB"
+        "backgroundColor": "#4c48c2"
       },
       "intentFilters": [
         {

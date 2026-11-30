@@ -159,7 +159,7 @@ export function HistoryListContent({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void onDelete(conv.id)}
+                        onClick={() => { if (window.confirm(`Delete the conversation “${conv.title}”?`)) void onDelete(conv.id); }}
                         aria-label={`Delete ${conv.title}`}
                         className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
                       >

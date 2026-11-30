@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, Mail, User, Workflow } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
 import {
   loginAppAccount,
   loginWithGoogleAccount,
   registerAppAccount,
   type AuthUser,
 } from '../../services/auth/appAuth';
+import { BrandMark } from '../../ui/BrandMark';
 import { M3_EMPHASIZED_EASE } from '../../utils/motion';
 
 interface AuthScreenProps {
@@ -66,7 +67,7 @@ export function AuthScreen({ onAuthenticated, onContinueGuest }: AuthScreenProps
       <div className="auth-cover" aria-hidden="true">
         <div className="dashboard-hero-pattern" />
         <div className="workspace-brand">
-          <span className="workspace-mark"><Workflow /></span>
+          <BrandMark />
           <span>MCP Hub</span>
         </div>
         <p>Connect your tools to AI.</p>
@@ -79,7 +80,7 @@ export function AuthScreen({ onAuthenticated, onContinueGuest }: AuthScreenProps
           className="auth-form"
         >
         <div className="space-y-2">
-          <span className="workspace-mark auth-mark"><Workflow aria-hidden="true" /></span>
+          <BrandMark className="auth-mark" />
           <h1>{mode === 'register' ? 'Create your account' : 'Sign in to MCP Hub'}</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
             Sign in to sync your workspace across devices.

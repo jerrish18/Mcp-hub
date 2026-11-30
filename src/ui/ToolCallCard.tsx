@@ -114,7 +114,7 @@ export function ToolCallCard({ record }: ToolCallCardProps) {
         backgroundColor: 'var(--m3-surface-container)',
         borderColor: 'var(--m3-outline)',
       }}
-      className="my-1.5 rounded-2xl border overflow-hidden"
+      className="tool-call-card my-1.5 border overflow-hidden"
     >
       <button
         type="button"
@@ -186,16 +186,9 @@ export function ToolCallCard({ record }: ToolCallCardProps) {
         </div>
       </button>
 
-      {record.status === 'running' && typeof record.progress === 'number' && (
-        <div className="h-1 w-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-          <div
-            style={{
-              width: `${progressPct ?? 55}%`,
-              backgroundColor: 'var(--m3-primary)',
-            }}
-            className="h-full transition-all duration-200"
-          />
-        </div>
+      {record.status === 'running' && progressPct !== null && (
+        <progress className="hub-tool-progress" value={progressPct} max={100}
+          aria-label={`Progress for ${record.toolName}`} />
       )}
 
       <AnimatePresence initial={false}>

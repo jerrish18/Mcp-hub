@@ -1,7 +1,8 @@
-import { WorkspaceCard, WorkspaceHeading, useWorkspaceTheme, workspaceBlue } from '../../ui/workspace';
+import { WorkspaceCard, WorkspaceHeading, useWorkspaceAppearance, useWorkspaceTheme, workspaceLayout } from '../../ui/workspace';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   Switch,
@@ -9,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { fetch as expoFetch } from 'expo/fetch';
 import { PROVIDER_INFO } from '@core/config/models';
 import { syncLiveProviderModels, validateAllConfiguredProviderKeys } from '@core/services/llm/provider';
@@ -17,6 +19,12 @@ import type { CloudProvider, ProviderKeys, ProviderValidationResult } from '@cor
 import { loadMobilePrefs, saveMobilePrefs } from '../../services/storage/mobilePrefs';
 
 export default function MobileSettingsScreen() {
+  const appearance = useWorkspaceAppearance();
+  const { section } = useLocalSearchParams<{ section?: string }>();
+  const router = useRouter();
+  const scrollRef = useRef<ScrollView>(null);
+  const [providerOffset, setProviderOffset] = useState<number>();
+  const [appearanceBusy, setAppearanceBusy] = useState(false);
   const [gemini, setGemini] = useState('');
   const [groq, setGroq] = useState('');
   const [openrouter, setOpenrouter] = useState('');
@@ -57,6 +65,24 @@ export default function MobileSettingsScreen() {
 
   const theme = useWorkspaceTheme(oledBlack);
   const isDark = theme.dark;
+
+  useEffect(() => {
+    if (section === 'providers' && providerOffset !== undefined) {
+      scrollRef.current?.scrollTo({ y: providerOffset, animated: false });
+      router.setParams({ section: undefined });
+    }
+  }, [section, providerOffset, router]);
+
+  const saveAppearance = async (save: () => Promise<void>) => {
+    setAppearanceBusy(true);
+    try {
+      await save();
+    } catch {
+      Alert.alert('Appearance could not be saved', 'Try changing the setting again.');
+    } finally {
+      setAppearanceBusy(false);
+    }
+  };
 
   const currentKeysFromInputs = (): ProviderKeys => ({
     gemini: gemini.trim() || undefined,
@@ -111,13 +137,40 @@ export default function MobileSettingsScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
-      <ScrollView contentContainerStyle={{ padding: 20, gap: 14 }}>
+      <ScrollView ref={scrollRef} contentContainerStyle={workspaceLayout.page} keyboardShouldPersistTaps="handled">
         <WorkspaceHeading title="Settings" subtitle="Manage security, appearance, and provider keys." />
 
         <WorkspaceCard oledDark={oledBlack}>
           <Text style={{ fontSize: 15, fontWeight: '600', color: theme.text }}>
-            Appearance & Security
+            Appearance
           </Text>
+          <View style={workspaceLayout.row} accessibilityLabel="Theme">
+            {(['system', 'light', 'dark'] as const).map(mode => {
+              const selected = appearance.mode === mode;
+              return (
+                <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected, disabled: appearanceBusy }}
+                  disabled={appearanceBusy} onPress={() => void saveAppearance(() => appearance.setMode(mode))}
+                  style={({ pressed }) => [workspaceLayout.target, {
+                    flexGrow: 1, paddingHorizontal: 12, opacity: pressed ? .75 : 1,
+                    backgroundColor: selected ? theme.accentSurface : theme.mutedPanel,
+                  }]}>
+                  <Text style={{ color: selected ? theme.onAccentSurface : theme.text, textTransform: 'capitalize', fontWeight: '600' }}>{mode}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={workspaceLayout.row}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: theme.text, fontWeight: '600' }}>Reduce transparency</Text>
+              <Text style={{ color: theme.muted, fontSize: 12 }}>
+                {appearance.systemReduceTransparency ? 'Enabled by your device settings.' : 'Use opaque navigation and toolbars.'}
+              </Text>
+            </View>
+            <Switch accessibilityLabel="Reduce transparency"
+              disabled={appearanceBusy || appearance.systemReduceTransparency}
+              value={appearance.reduceTransparency || appearance.systemReduceTransparency}
+              onValueChange={value => void saveAppearance(() => appearance.setReduceTransparency(value))} />
+          </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 14, fontWeight: '500', color: theme.text }}>
@@ -127,8 +180,11 @@ export default function MobileSettingsScreen() {
                 True #000000 surface for OLED displays
               </Text>
             </View>
-            <Switch value={oledBlack} onValueChange={(v) => void toggleSetting('oledDark', v)} />
+            <Switch accessibilityLabel="OLED black in dark mode" value={oledBlack} onValueChange={(v) => void toggleSetting('oledDark', v)} />
           </View>
+        </WorkspaceCard>
+        <WorkspaceCard>
+          <Text accessibilityRole="header" style={{ fontSize: 15, fontWeight: '700', color: theme.text }}>Security and tool permissions</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 14, fontWeight: '500', color: theme.text }}>
@@ -139,6 +195,7 @@ export default function MobileSettingsScreen() {
               </Text>
             </View>
             <Switch
+              accessibilityLabel="Biometric app lock"
               value={biometricLockEnabled}
               onValueChange={(v) => void toggleSetting('biometricLockEnabled', v)}
             />
@@ -153,6 +210,7 @@ export default function MobileSettingsScreen() {
               </Text>
             </View>
             <Switch
+              accessibilityLabel="Confirm before write actions"
               value={confirmBeforeWrite}
               onValueChange={(v) => void toggleSetting('confirmBeforeWrite', v)}
             />
@@ -167,129 +225,134 @@ export default function MobileSettingsScreen() {
               </Text>
             </View>
             <Switch
+              accessibilityLabel="Enable MCP tools for local models"
               value={localModelToolsEnabled}
               onValueChange={(v) => void toggleSetting('localModelToolsEnabled', v)}
             />
           </View>
         </WorkspaceCard>
 
-        <WorkspaceCard oledDark={oledBlack}>
-          <Text style={{ fontSize: 15, fontWeight: '600', color: theme.text }}>
-            Provider API keys
-          </Text>
-          <Text style={{ fontSize: 12, color: theme.muted }}>
-            Kilo Gateway uses verified free anonymous routes with no key required. Other provider keys are stored in device Keychain / Keystore (expo-secure-store) and remain subject to each provider&apos;s free-tier limits.
-          </Text>
-          <TextInput
-            value={gemini}
-            onChangeText={setGemini}
-            secureTextEntry
-            placeholder="Google Gemini API key"
-            accessibilityLabel="Google Gemini API key"
-            placeholderTextColor={theme.muted}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              backgroundColor: theme.panel,
-              color: theme.text,
-              borderWidth: 1,
-              borderColor: theme.border,
-            }}
-          />
-          <TextInput
-            value={groq}
-            onChangeText={setGroq}
-            secureTextEntry
-            placeholder="Groq API key"
-            accessibilityLabel="Groq API key"
-            placeholderTextColor={theme.muted}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              backgroundColor: theme.panel,
-              color: theme.text,
-              borderWidth: 1,
-              borderColor: theme.border,
-            }}
-          />
-          <TextInput
-            value={openrouter}
-            onChangeText={setOpenrouter}
-            secureTextEntry
-            placeholder="OpenRouter API key"
-            accessibilityLabel="OpenRouter API key"
-            placeholderTextColor={theme.muted}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              backgroundColor: theme.panel,
-              color: theme.text,
-              borderWidth: 1,
-              borderColor: theme.border,
-            }}
-          />
-          {([
-            ['NVIDIA Build API key', nvidia, setNvidia],
-            ['ModelScope access token', modelscope, setModelscope],
-            ['AMD Token Factory key', amd, setAmd],
-            ['Cloudflare Workers AI token', cloudflare, setCloudflare],
-            ['Cloudflare account ID', cloudflareAccountId, setCloudflareAccountId],
-          ] as const).map(([label, value, onChangeText]) => (
-            <TextInput key={label} value={value} onChangeText={onChangeText} secureTextEntry
-              autoCapitalize="none" placeholder={label} accessibilityLabel={label}
+        <View onLayout={event => setProviderOffset(event.nativeEvent.layout.y)}>
+          <WorkspaceCard oledDark={oledBlack}>
+            <Text accessibilityRole="header" style={{ fontSize: 15, fontWeight: '700', color: theme.text }}>
+              Provider API keys
+            </Text>
+            <Text style={{ fontSize: 12, color: theme.muted }}>
+              Kilo Gateway uses verified free anonymous routes with no key required. Other provider keys are stored in device Keychain / Keystore (expo-secure-store) and remain subject to each provider&apos;s free-tier limits.
+            </Text>
+            <TextInput
+              value={gemini}
+              onChangeText={setGemini}
+              secureTextEntry
+              placeholder="Google Gemini API key"
+              accessibilityLabel="Google Gemini API key"
               placeholderTextColor={theme.muted}
-              style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: theme.panel,
-                color: theme.text, borderWidth: 1, borderColor: theme.border }} />
-          ))}
-          {configuredStatuses.length > 0 && (
-            <View style={{ gap: 4 }}>
-              {configuredStatuses.map((status) => (
-                <Text
-                  key={status.provider}
-                  style={{
-                    fontSize: 12,
-                    color: status.status === 'valid' ? '#10B981' : status.status === 'invalid_key' ? '#EF4444' : '#F59E0B',
-                  }}
-                >
-                  {PROVIDER_INFO[status.provider].name}: {status.badge}
-                </Text>
-              ))}
-            </View>
-          )}
-          <Text style={{ fontSize: 12, color: theme.muted }}>
-            Saving keys checks each provider directly via /models. Non-free or blocked routes can still be enabled individually in the chat Model Picker.
-          </Text>
-          <Pressable
-            onPress={() => void handleSave()}
-            style={{ minHeight: 46, justifyContent: 'center', backgroundColor: workspaceBlue, borderRadius: 12, alignItems: 'center' }}
-          >
-            <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>
-              {saved ? 'Saved to Keychain / Keystore' : 'Save & Verify Encrypted Keys'}
+              style={{
+                minHeight: 44,
+                paddingHorizontal: 12,
+                borderRadius: 12,
+                backgroundColor: theme.panel,
+                color: theme.text,
+                borderWidth: 1,
+                borderColor: theme.border,
+              }}
+            />
+            <TextInput
+              value={groq}
+              onChangeText={setGroq}
+              secureTextEntry
+              placeholder="Groq API key"
+              accessibilityLabel="Groq API key"
+              placeholderTextColor={theme.muted}
+              style={{
+                minHeight: 44,
+                paddingHorizontal: 12,
+                borderRadius: 12,
+                backgroundColor: theme.panel,
+                color: theme.text,
+                borderWidth: 1,
+                borderColor: theme.border,
+              }}
+            />
+            <TextInput
+              value={openrouter}
+              onChangeText={setOpenrouter}
+              secureTextEntry
+              placeholder="OpenRouter API key"
+              accessibilityLabel="OpenRouter API key"
+              placeholderTextColor={theme.muted}
+              style={{
+                minHeight: 44,
+                paddingHorizontal: 12,
+                borderRadius: 12,
+                backgroundColor: theme.panel,
+                color: theme.text,
+                borderWidth: 1,
+                borderColor: theme.border,
+              }}
+            />
+            {([
+              ['NVIDIA Build API key', nvidia, setNvidia],
+              ['ModelScope access token', modelscope, setModelscope],
+              ['AMD Token Factory key', amd, setAmd],
+              ['Cloudflare Workers AI token', cloudflare, setCloudflare],
+              ['Cloudflare account ID', cloudflareAccountId, setCloudflareAccountId],
+            ] as const).map(([label, value, onChangeText]) => (
+              <TextInput key={label} value={value} onChangeText={onChangeText} secureTextEntry
+                autoCapitalize="none" placeholder={label} accessibilityLabel={label}
+                placeholderTextColor={theme.muted}
+                style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: theme.panel,
+                  color: theme.text, borderWidth: 1, borderColor: theme.border }} />
+            ))}
+            {configuredStatuses.length > 0 && (
+              <View style={{ gap: 4 }}>
+                {configuredStatuses.map((status) => (
+                  <Text
+                    key={status.provider}
+                    style={{
+                      fontSize: 12,
+                      color: status.status === 'valid' ? theme.success : status.status === 'invalid_key' ? theme.danger : theme.warning,
+                    }}
+                  >
+                    {PROVIDER_INFO[status.provider].name}: {status.badge}
+                  </Text>
+                ))}
+              </View>
+            )}
+            <Text style={{ fontSize: 12, color: theme.muted }}>
+              Saving keys checks each provider directly via /models. Non-free or blocked routes can still be enabled individually in the chat Model Picker.
             </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => void handleSync()}
-            style={{
-              minHeight: 44,
-              justifyContent: 'center',
-              borderColor: theme.border,
-              borderWidth: 1,
-              borderRadius: 12,
-              alignItems: 'center',
-              backgroundColor: theme.panel,
-            }}
-          >
-            <Text style={{ color: isDark ? '#E2E8F0' : '#0F172A', fontWeight: '600' }}>
-              Sync &amp; Verify Models
-            </Text>
-          </Pressable>
-          {syncNotice ? (
-            <Text style={{ fontSize: 12, color: isDark ? '#CBD5E1' : '#334155' }}>{syncNotice}</Text>
-          ) : null}
-        </WorkspaceCard>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void handleSave()}
+              style={{ minHeight: 46, justifyContent: 'center', backgroundColor: theme.accent, borderRadius: 12, alignItems: 'center' }}
+            >
+              <Text style={{ color: theme.onAccent, fontWeight: '600' }}>
+                {saved ? 'Saved to Keychain / Keystore' : 'Save & Verify Encrypted Keys'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void handleSync()}
+              style={{
+                minHeight: 44,
+                justifyContent: 'center',
+                borderColor: theme.border,
+                borderWidth: 1,
+                borderRadius: 12,
+                alignItems: 'center',
+                backgroundColor: theme.panel,
+              }}
+            >
+              <Text style={{ color: isDark ? '#E2E8F0' : '#0F172A', fontWeight: '600' }}>
+                Sync &amp; Verify Models
+              </Text>
+            </Pressable>
+            {syncNotice ? (
+              <Text accessibilityLiveRegion="polite" style={{ fontSize: 12, color: isDark ? '#CBD5E1' : '#334155' }}>{syncNotice}</Text>
+            ) : null}
+          </WorkspaceCard>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );

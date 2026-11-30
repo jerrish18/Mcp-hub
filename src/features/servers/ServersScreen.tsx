@@ -435,7 +435,7 @@ export function ServersScreen() {
       style={{ backgroundColor: 'var(--m3-surface)' }}
       className="workspace-scroll"
     >
-      <div className="workspace-content">
+      <div className="workspace-content servers-content">
         <div className="workspace-page-heading">
           <div>
             <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
@@ -445,7 +445,7 @@ export function ServersScreen() {
               Connect and manage remote MCP tools · {servers.filter((server) => server.status === 'connected').length} connected
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="page-actions flex flex-wrap items-center gap-2">
             <button
               type="button"
               data-testid="import-mcp-json-btn"
@@ -487,7 +487,7 @@ export function ServersScreen() {
         >
           <div>
             <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-              Starter Connectors &amp; Quick Connect
+              Quick connect
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Built-in Workspace Sandbox works offline with 4 starter tools. Tap any preset below to configure a remote HTTPS MCP endpoint.
@@ -629,9 +629,9 @@ export function ServersScreen() {
                     backgroundColor: 'var(--m3-surface-container)',
                     borderColor: 'var(--m3-outline)',
                   }}
-                  className="workspace-card border overflow-hidden"
+                  className="workspace-card server-card border"
                 >
-                  <div className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="server-card-header">
                     <button
                       type="button"
                       onClick={() => setExpandedId(isExpanded ? null : srv.id)}
@@ -677,7 +677,7 @@ export function ServersScreen() {
                       )}
                     </button>
 
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 pt-2 sm:pt-0 border-t border-slate-100 dark:border-slate-800 sm:border-t-0">
+                    <div className="server-card-actions">
                       {presetKey && (
                         <button
                           type="button"
@@ -746,7 +746,7 @@ export function ServersScreen() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void deleteServer(srv.id)}
+                        onClick={() => { if (window.confirm(`Delete the server “${srv.name}”?`)) void deleteServer(srv.id); }}
                         aria-label={`Delete ${srv.name}`}
                         className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                       >
@@ -756,7 +756,7 @@ export function ServersScreen() {
                   </div>
 
                   {srv.lastError && (
-                    <div className="mx-4 mb-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 space-y-1">
+                    <div role="alert" className="mx-4 mb-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 space-y-1">
                       <div>{srv.lastError}</div>
                       <div className="text-[11px] opacity-90">
                         Check that the endpoint uses HTTPS, allows browser CORS requests (or uses a valid token), then tap Test.

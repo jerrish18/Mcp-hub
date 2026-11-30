@@ -1,8 +1,11 @@
+import { BrandMark } from '../../ui/BrandMark';
+import { useMediaQuery } from '../../ui/useMediaQuery';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   ArrowUp,
+  ArrowUpRight,
   AtSign,
   Bookmark,
   BookmarkCheck,
@@ -51,11 +54,10 @@ import {
   Upload,
   Volume2,
   VolumeX,
-  Wrench,
   X,
   Command,
 } from 'lucide-react';
-import { getModelById, getShortModelName } from '../../config/models';
+import { getModelById, getShortModelName, PROVIDER_INFO } from '../../config/models';
 import { resolveCodingRoleModel } from '../../services/llm/codingOrchestrator';
 import { buildAgentToolCatalog } from '../../services/llm/agentLoop';
 import { getMcpPrompt, readMcpResource } from '../../services/mcp/client';
@@ -337,6 +339,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   // Pro Canvas & Document Export state
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [codeWorkspaceOpen, setCodeWorkspaceOpen] = useState(false);
+  const wideWorkspace = useMediaQuery('(min-width: 1200px)');
   const canvasScope = getAccountScope(authUser);
   const {
     artifact: canvasArtifact, change: setCanvasArtifact, saveFailed: canvasSaveFailed,
@@ -348,6 +351,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   // Phase 4: Run Trace, Saved Macros & Compare Mode
   const [traceSheetState, setTraceSheetState] = useState<{
     trace: RunTrace;
+    messageId?: string;
     title: string;
   } | null>(null);
   const [macrosSheetOpen, setMacrosSheetOpen] = useState(false);
@@ -412,6 +416,9 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const speechTimerRef = useRef<number | null>(null);
 
   const activeConv = conversations.find((c) => c.id === activeConversationId) ?? conversations[0];
+  const inspectedTrace = activeConv?.messages.find(message => message.id === traceSheetState?.messageId)?.runTrace
+    ?? traceSheetState?.trace;
+  const dockTrace = Boolean(traceSheetState && wideWorkspace && !canvasOpen && !codeWorkspaceOpen);
   const activeAgent = agents.find((a) => a.id === activeConv?.agentId) ?? agents[0];
   const activeProject = activeConv?.projectId
     ? projects.find((p) => p.id === activeConv.projectId) ?? null
@@ -613,6 +620,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   useEffect(() => {
     const handleGlobalKeyDown = (ev: KeyboardEvent) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
+        const openDialog = document.querySelector('dialog[open]');
+        if (openDialog && openDialog.getAttribute('data-testid') !== 'command-palette-modal') return;
         ev.preventDefault();
         setCommandPaletteOpen((v) => !v);
       }
@@ -1035,7 +1044,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
           backgroundColor: 'var(--m3-surface-container)',
           borderColor: 'var(--m3-outline)',
         }}
-        className={`${canvasOpen || codeWorkspaceOpen || settings.chatLayout === 'focus' ? 'hidden' : 'hidden xl:flex'} chat-history shrink-0 flex-col border-r`}
+        className={`${canvasOpen || codeWorkspaceOpen || dockTrace || settings.chatLayout === 'focus' ? 'hidden' : 'hidden xl:flex'} chat-history shrink-0 flex-col border-r`}
       >
         <div className="mb-3">
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
@@ -1070,10 +1079,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
 
         {/* Clean 2-Row Mobile-First Header (Models completely separate from Agents) */}
         <header
-          style={{
-            backgroundColor: 'var(--m3-surface-container)',
-            borderColor: 'var(--m3-outline)',
-          }}
           className="chat-toolbar shrink-0 px-3 sm:px-5 py-2.5 border-b space-y-2"
         >
           {/* Row 1: Primary Model Picker | Separate Agent Picker | History + New Chat */}
@@ -1091,7 +1096,14 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                 ) : (
                   <Cpu style={{ color: 'var(--m3-primary)' }} className="w-4 h-4 shrink-0" />
                 )}
-                <span className="truncate max-w-[128px] sm:max-w-[220px]">{activeModelShort}</span>
+                <span className="truncate max-w-[128px] sm:max-w-[220px]">
+                  {activeModel.id === 'cloud-auto' ? (
+                    <>
+                      <span className="sm:hidden">Auto model</span>
+                      <span className="hidden sm:inline">{activeModelShort}</span>
+                    </>
+                  ) : activeModelShort}
+                </span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               </button>
 
@@ -1135,7 +1147,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                 type="button"
                 onClick={() => setHistoryOpen(true)}
                 aria-label="Open chat history"
-                className={`${settings.chatLayout === 'focus' || canvasOpen ? '' : 'xl:hidden'} min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors`}
+                className={`${settings.chatLayout === 'focus' || canvasOpen || codeWorkspaceOpen || dockTrace ? '' : 'xl:hidden'} min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors`}
               >
                 <History className="w-5 h-5" />
               </button>
@@ -1152,10 +1164,10 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
 
           <div className="chat-toolbar-modes">
             <div
-              role="tablist"
+              role="group"
               aria-label="Chat mode"
               style={{ backgroundColor: 'var(--m3-surface-container-high)' }}
-              className="inline-flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] p-0.5 rounded-full"
+              className="chat-mode-selector inline-flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] p-0.5 rounded-full"
             >
               {CHAT_MODE_CONFIG.map(({ id, label, Icon }) => {
                 const active = activeChatMode === id;
@@ -1163,8 +1175,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                   <button
                     key={id}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
+                    aria-pressed={active}
                     data-testid={`chat-mode-${id}`}
                     onClick={() => {
                       triggerHaptic(settings.hapticsEnabled, 'light');
@@ -1586,37 +1597,23 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         }} className="chat-thread flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 py-5 space-y-6">
           {(!activeConv || activeConv.messages.length === 0) && (
             <div className="chat-empty max-w-xl mx-auto py-8 sm:py-12 text-center space-y-6">
-              <div
-                style={{
-                  backgroundColor: 'var(--m3-primary-container)',
-                  color: 'var(--m3-on-primary-container)',
-                }}
-                className="w-14 h-14 rounded-[20px] flex items-center justify-center mx-auto shadow-xs"
-              >
-                {activeChatMode === 'study' ? (
-                  <BookOpen className="w-6 h-6" />
-                ) : activeChatMode === 'general' ? (
-                  <MessageCircle className="w-6 h-6" />
-                ) : (
-                  <Wrench className="w-6 h-6" />
-                )}
-              </div>
+              <BrandMark className="chat-welcome-mark" />
 
               <div className="space-y-1.5">
                 <h1 className="font-display text-2xl font-bold text-slate-950 dark:text-white text-balance">
                   {activeChatMode === 'study'
                     ? 'What do you want to master?'
                     : activeChatMode === 'general'
-                      ? 'How can I help today?'
-                      : `${activeAgent.name} is ready`}
+                      ? 'What are we working on?'
+                      : 'What would you like to build?'}
                 </h1>
                 <p className="text-sm text-slate-500 dark:text-slate-400">
-                  {activeModelShort} ·{' '}
+                  {activeModelShort} · {activeModel.id === 'cloud-auto' ? 'Automatic routing' : PROVIDER_INFO[activeModel.provider].name} ·{' '}
                   {(activeChatMode === 'professional' || activeChatMode === 'coding')
                     ? `${activeToolsCount} active MCP tool${activeToolsCount === 1 ? '' : 's'}`
                     : activeChatMode === 'study'
                       ? 'Study Mode with Flashcards, Quizzes & Reader'
-                      : 'Direct conversation'}
+                      : 'General conversation'}
                 </p>
               </div>
 
@@ -1663,14 +1660,13 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                       backgroundColor: 'var(--m3-surface-container)',
                       borderColor: 'var(--m3-outline)',
                     }}
-                    className="w-full min-w-0 min-h-[52px] px-4 py-3 rounded-2xl border text-sm text-slate-800 dark:text-slate-200 transition-transform active:scale-[0.99] overflow-hidden"
+                    className="chat-starter workspace-card border"
                   >
-                    <div className="font-semibold text-slate-900 dark:text-white truncate">
-                      {item.label}
+                    <div className="min-w-0">
+                      <div className="font-semibold">{item.label}</div>
+                      <div className="chat-starter-description">{item.prompt}</div>
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                      {item.prompt}
-                    </div>
+                    <ArrowUpRight size={16} aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -2333,7 +2329,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                     onOpenFullWaterfall={() =>
                       setTraceSheetState({
                         trace: msg.runTrace!,
-                        title: `${msgModelShort} · ${activeAgent.name}`,
+                        messageId: msg.id,
+                        title: activeConv?.title || msgModelShort,
                       })
                     }
                   />
@@ -2532,7 +2529,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         <form
           onSubmit={handleSend}
           style={{ backgroundColor: 'var(--m3-surface)' }}
-          className="shrink-0 px-3 sm:px-6 pt-1 pb-2.5"
+          className="chat-composer-shell shrink-0 px-3 sm:px-6 pt-1 pb-2.5"
         >
           <input
             ref={fileInputRef}
@@ -2548,7 +2545,12 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
             }}
           />
 
-          <div className="max-w-3xl mx-auto relative">
+          <div className="chat-composer-width max-w-3xl mx-auto relative">
+            {isRunning && (
+              <p className="chat-running" role="status">
+                {pendingApproval ? 'Waiting for tool approval' : 'Run in progress'}
+              </p>
+            )}
             {/* Upward Knowledge Source Popover (Never clips on mobile) */}
             <AnimatePresence>
               {sourceMenuOpen && (
@@ -2794,7 +2796,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                     : activeChatMode === 'study'
                       ? 'Ask anything to study, quiz, or outline...'
                       : activeChatMode === 'general'
-                        ? 'Message directly...'
+                        ? 'Describe a task or ask a question…'
                         : `Ask ${activeAgent.name}... (@, /)`
                 }
                 aria-label="Chat message input"
@@ -2961,7 +2963,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                       aria-label="Stop generation"
                       className="min-h-[40px] px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-medium text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
                     >
-                      <Square className="w-3.5 h-3.5 fill-current" />
+                      <Square aria-hidden="true" className="w-3.5 h-3.5 fill-current" />
                       <span>Stop</span>
                     </button>
                   ) : (
@@ -2977,9 +2979,9 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                             }
                           : undefined
                       }
-                      className="min-h-[40px] min-w-[40px] rounded-full disabled:bg-slate-300/60 dark:disabled:bg-slate-700/60 disabled:text-slate-400 flex items-center justify-center shrink-0 transition-all active:scale-95"
+                      className="chat-send min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 shrink-0"
                     >
-                      <ArrowUp className="w-5 h-5" />
+                      <span>Send</span><ArrowUp aria-hidden="true" className="w-4 h-4" />
                     </button>
                   )}
                 </div>
@@ -3225,7 +3227,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
 
       <RunTraceSheet
         open={Boolean(traceSheetState)}
-        trace={traceSheetState?.trace ?? null}
+        trace={inspectedTrace ?? null}
+        docked={dockTrace}
         messageTitle={traceSheetState?.title}
         dynamicModels={dynamicModels}
         conversationTraces={conversationTraces}
@@ -3233,6 +3236,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
           setTraceSheetState({
             trace: entry.trace,
             title: entry.label,
+            messageId: entry.id,
           })
         }
         onRetryToolCall={retryToolCall}

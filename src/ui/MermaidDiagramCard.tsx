@@ -1,3 +1,4 @@
+import { HubDialog } from './HubDialog';
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
   Check,
@@ -219,13 +220,7 @@ export function MermaidDiagramCard({
       </div>
 
       {zoomOpen && svg && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Expanded Diagram Viewer"
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs p-4 sm:p-8 flex items-center justify-center"
-          onClick={() => setZoomOpen(false)}
-        >
+        <HubDialog label="Expanded Diagram Viewer" className="hub-sheet hub-visual" onClose={() => setZoomOpen(false)}>
           <div
             style={{
               backgroundColor: 'var(--m3-surface)',
@@ -268,7 +263,7 @@ export function MermaidDiagramCard({
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           </div>
-        </div>
+        </HubDialog>
       )}
     </>
   );

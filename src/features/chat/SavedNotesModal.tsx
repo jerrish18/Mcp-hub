@@ -99,7 +99,7 @@ export function SavedNotesModal({
                   </div>
                   <button
                     type="button"
-                    onClick={() => onDeleteNote(note.id)}
+                    onClick={() => { if (window.confirm(`Delete the saved note “${note.title}”?`)) onDeleteNote(note.id); }}
                     aria-label={`Delete saved note ${note.title}`}
                     className="min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0"
                   >
