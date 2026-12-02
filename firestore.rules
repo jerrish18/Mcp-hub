@@ -68,11 +68,12 @@ service cloud.firestore {
     function isValidCodeOrchestration(orch) {
       return orch is map
         && orch.keys().hasAll(['mode', 'roles', 'autoRun'])
-        && orch.keys().hasOnly(['mode', 'roles', 'autoRun'])
+        && orch.keys().hasOnly(['mode', 'roles', 'autoRun', 'executionStyle'])
         && orch.mode is string
         && orch.mode.size() <= 16
         && orch.mode in ['custom', 'single']
         && orch.autoRun is bool
+        && (!('executionStyle' in orch) || (orch.executionStyle is string && orch.executionStyle.size() <= 16 && orch.executionStyle in ['auto', 'fast', 'plan']))
         && orch.roles is map
         && orch.roles.keys().hasAll(['architect', 'coder', 'reviewer'])
         && orch.roles.keys().hasOnly(['architect', 'coder', 'reviewer'])
@@ -101,6 +102,7 @@ service cloud.firestore {
           'onboardingCompleted',
           'localModelToolsEnabled',
           'manualModelOverrides',
+          'preferredRoutes',
           'codeOrchestration'
         ])
         && (!('theme' in settings) || (settings.theme is string && settings.theme.size() <= 16 && settings.theme in ['system', 'light', 'dark']))
@@ -120,6 +122,7 @@ service cloud.firestore {
         && (!('onboardingCompleted' in settings) || settings.onboardingCompleted is bool)
         && (!('localModelToolsEnabled' in settings) || settings.localModelToolsEnabled is bool)
         && (!('manualModelOverrides' in settings) || (settings.manualModelOverrides is list && settings.manualModelOverrides.size() <= 100 && (settings.manualModelOverrides.size() == 0 || settings.manualModelOverrides[0] is string)))
+        && (!('preferredRoutes' in settings) || (settings.preferredRoutes is map && settings.preferredRoutes.size() <= 100))
         && (!('codeOrchestration' in settings) || isValidCodeOrchestration(settings.codeOrchestration));
     }
 

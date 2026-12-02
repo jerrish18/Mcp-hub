@@ -1,11 +1,8 @@
-import { BrandMark } from '../../ui/BrandMark';
-import { useMediaQuery } from '../../ui/useMediaQuery';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   ArrowUp,
-  ArrowUpRight,
   AtSign,
   Bookmark,
   BookmarkCheck,
@@ -14,8 +11,8 @@ import {
   Briefcase,
   Check,
   ChevronDown,
-  ChevronUp,
   Columns,
+  Command,
   Copy,
   Cpu,
   ExternalLink,
@@ -52,18 +49,23 @@ import {
   Timer,
   Trash2,
   Upload,
+  UserCheck,
   Volume2,
   VolumeX,
   X,
-  Command,
 } from 'lucide-react';
 import { getModelById, getShortModelName, PROVIDER_INFO } from '../../config/models';
-import { resolveCodingRoleModel } from '../../services/llm/codingOrchestrator';
 import { buildAgentToolCatalog } from '../../services/llm/agentLoop';
-import { getMcpPrompt, readMcpResource } from '../../services/mcp/client';
+import { resolveCodingRoleModel } from '../../services/llm/codingOrchestrator';
 import { getAvailableModels, getOrchestratorModels } from '../../services/llm/provider';
+import { getMcpPrompt, readMcpResource } from '../../services/mcp/client';
+import { getAccountScope } from '../../services/storage/accountSync';
 import { loadServerSecrets, saveServerSecrets } from '../../services/storage/secureStorage';
-import { DEFAULT_SETTINGS, DEFAULT_STUDY_INSTRUCTIONS, STUDY_INSTRUCTION_PRESETS } from '../../store/defaults';
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_STUDY_INSTRUCTIONS,
+  STUDY_INSTRUCTION_PRESETS,
+} from '../../store/defaults';
 import { type CompareResultItem, useHubStore } from '../../store/useHubStore';
 import type {
   A2uiMode,
@@ -80,16 +82,25 @@ import type {
 } from '../../types';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { MarkdownRenderer, type MarkdownCanvasRequest } from '../../ui/MarkdownRenderer';
+import { OverflowMenu } from '../../ui/OverflowMenu';
 import { ThinkingBlock } from '../../ui/ThinkingBlock';
 import { ToolCallCard } from '../../ui/ToolCallCard';
+import { TypingIndicator } from '../../ui/TypingIndicator';
+import { useMediaQuery } from '../../ui/useMediaQuery';
 import { WriteApprovalBanner } from '../../ui/WriteApprovalBanner';
 import { resolveA2uiMode } from '../../utils/a2ui';
+import { parseAppArtifactBlock } from '../../utils/appArtifact';
 import { formatFileSize, processUploadedFiles } from '../../utils/attachments';
+import {
+  CHAT_MODES_META,
+  CHAT_MODE_ORDER,
+  shouldShowChatModePicker,
+} from '../../utils/chatUiHelpers';
 import { parseDelimitedDataset } from '../../utils/dataAnalysis';
 import { downloadDocumentSpec, markdownToDocSpec, type DocFormat } from '../../utils/docExport';
 import { triggerHaptic } from '../../utils/haptics';
 import { stripMarkdownForSpeech } from '../../utils/markdownParser';
-import { M3_EMPHASIZED_EASE } from '../../utils/motion';
+import { M3_EMPHASIZED_EASE, popoverVariants } from '../../utils/motion';
 import {
   buildExecutionPlanDraft,
   buildPlanGuidedPrompt,
@@ -106,8 +117,8 @@ import {
   type StudyQuizQuestion,
 } from '../../utils/studyTools';
 import { QuickConnectSheet } from '../servers/QuickConnectSheet';
-import { ChatActionGroup } from './ChatActionGroup';
 import { AgentSwitcherSheet } from './AgentSwitcherSheet';
+import { ChatModePicker } from './ChatModePicker';
 import { CodeOrchestrationBar } from './CodeOrchestrationBar';
 import { CodeWorkspaceDrawer } from './CodeWorkspaceDrawer';
 import { CodingPlanCard } from './CodingPlanCard';
@@ -117,9 +128,6 @@ import { HistoryListContent, HistorySheet } from './HistorySheet';
 import { InlineRunTraceBar } from './InlineRunTraceBar';
 import { ModelSwitcherSheet } from './ModelSwitcherSheet';
 import { ProCanvasPanel } from './ProCanvasPanel';
-import { useCanvasDraft } from './useCanvasDraft';
-import { getAccountScope } from '../../services/storage/accountSync';
-import { parseAppArtifactBlock } from '../../utils/appArtifact';
 import { ProjectsModal } from './ProjectsModal';
 import { PromptMacrosSheet } from './PromptMacrosSheet';
 import { RunTraceSheet, type ConversationTraceEntry } from './RunTraceSheet';
@@ -127,6 +135,7 @@ import { SavedNotesModal } from './SavedNotesModal';
 import { StudyFlashcardsModal } from './StudyFlashcardsModal';
 import { StudyQuizModal } from './StudyQuizModal';
 import { StudyReaderModal } from './StudyReaderModal';
+import { useCanvasDraft } from './useCanvasDraft';
 
 interface ChatScreenProps {
   onOpenSettings: () => void;
@@ -143,16 +152,12 @@ interface SpeechRecognitionInstance {
   stop: () => void;
 }
 
-const CHAT_MODE_CONFIG: Array<{
-  id: ChatMode;
-  label: string;
-  Icon: typeof MessageCircle;
-}> = [
-  { id: 'general', label: 'General', Icon: MessageCircle },
-  { id: 'professional', label: 'Pro', Icon: Briefcase },
-  { id: 'study', label: 'Study', Icon: BookOpen },
-  { id: 'coding', label: 'Code', Icon: Terminal },
-];
+const MODE_ICONS: Record<ChatMode, typeof MessageCircle> = {
+  general: MessageCircle,
+  professional: Briefcase,
+  study: BookOpen,
+  coding: Terminal,
+};
 
 const KNOWLEDGE_SOURCE_OPTIONS: Array<{
   id: KnowledgeSourceMode;
@@ -166,79 +171,24 @@ const KNOWLEDGE_SOURCE_OPTIONS: Array<{
     id: 'uploaded',
     label: 'Uploaded Source',
     shortLabel: 'Uploaded',
-    hint: 'Ground answers in attached files or images',
+    hint: 'Ground in attached files',
     Icon: Upload,
   },
   {
     id: 'web',
     label: 'Web Search',
     shortLabel: 'Web',
-    hint: 'Live Google Search citations',
+    hint: 'Live web citations',
     Icon: Globe,
   },
   {
     id: 'general',
     label: 'AI Knowledge',
     shortLabel: 'AI Knowledge',
-    hint: 'Pure reasoning & model knowledge',
+    hint: 'Pure reasoning & training',
     Icon: BookOpen,
   },
 ];
-
-const STARTER_PROMPTS_BY_MODE: Record<ChatMode, Array<{ label: string; prompt: string }>> = {
-  coding: [{ label: 'Build a website', prompt: 'Build a responsive project dashboard with a runnable HTML, CSS, and JavaScript preview.' },
-    { label: 'Review a repository', prompt: 'Inspect the repository and existing tests. Identify the highest-impact correctness issue and suggest a focused fix.' }],
-  general: [
-    {
-      label: 'Plan my week clearly',
-      prompt: 'Help me organize a calm, realistic weekly routine for deep work and rest.',
-    },
-    {
-      label: 'Draft a crisp message',
-      prompt: 'Write a polite, clear email following up on a project timeline update.',
-    },
-    {
-      label: 'Brainstorm weekend ideas',
-      prompt: 'Give me 5 creative low-cost ways to spend a relaxing Sunday.',
-    },
-  ],
-  professional: [
-    {
-      label: 'Build Multi-File Web App (IDE + GitHub)',
-      prompt: 'Build a multi-file web app Sprint Taskboard (index.html, styles.css, app.js) ready for Pro Canvas IDE and GitHub sync.',
-    },
-    {
-      label: 'Build Executive Deck (.PPTX)',
-      prompt: 'Build a 4-slide Q3 executive presentation deck (.pptx) with KPI metrics and rollout milestones.',
-    },
-    {
-      label: 'Create Excel Forecast (.XLSX)',
-      prompt: 'Generate a multi-sheet Q3 financial Excel workbook (.xlsx) with P&L and department budgets.',
-    },
-    {
-      label: 'Create Sprint Note (Write Approval)',
-      prompt: 'Create a note titled "Sprint Checklist" with my MCP testing priorities.',
-    },
-  ],
-  study: [
-    {
-      label: 'Explain with Flowchart & Math',
-      prompt: 'Teach me how Transformer self-attention works with a visual flowchart diagram and formulas.',
-    },
-    {
-      label: 'Visual Guide with Web Images',
-      prompt: 'Show me real web images and a flowchart explaining human heart anatomy.',
-    },
-    {
-      label: 'Generate a practice quiz',
-      prompt: 'Create a quick quiz to test my intuition on gradient descent and backpropagation.',
-    },
-    {
-      label: 'Make active-recall flashcards',
-      prompt: 'Create flashcards comparing TCP and UDP with memory hooks.',
-    },
-  ],
-};
 
 function formatPomodoroTime(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -312,15 +262,19 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [uploadError, setUploadError] = useState('');
   const [previewAttachment, setPreviewAttachment] = useState<string | null>(null);
-  const selectedAttachment = attachments.find(item => item.id === previewAttachment);
+  const selectedAttachment = attachments.find((item) => item.id === previewAttachment);
   const [isDragging, setIsDragging] = useState(false);
+
+  // Pre-chat 4-mode picker & header dropdown state
+  const [pickedConversationIds, setPickedConversationIds] = useState<Record<string, boolean>>({});
+  const [modeDropdownOpen, setModeDropdownOpen] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
 
   // Separate sheets for Models vs Agents
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
   const [roleSheet, setRoleSheet] = useState<CodingRole | null>(null);
   const [agentSheetOpen, setAgentSheetOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
 
   // MCP @ Resource & / Prompt pickers
   const [mcpPickerMode, setMcpPickerMode] = useState<'resource' | 'prompt' | null>(null);
@@ -342,13 +296,16 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const wideWorkspace = useMediaQuery('(min-width: 1200px)');
   const canvasScope = getAccountScope(authUser);
   const {
-    artifact: canvasArtifact, change: setCanvasArtifact, saveFailed: canvasSaveFailed,
-    loaded: canvasDraftLoaded, flush: saveCanvasDraft,
+    artifact: canvasArtifact,
+    change: setCanvasArtifact,
+    saveFailed: canvasSaveFailed,
+    loaded: canvasDraftLoaded,
+    flush: saveCanvasDraft,
   } = useCanvasDraft(canvasScope, activeConversationId);
   const [githubConnectOpen, setGithubConnectOpen] = useState(false);
   const [exportingKey, setExportingKey] = useState<string | null>(null);
 
-  // Phase 4: Run Trace, Saved Macros & Compare Mode
+  // Run Trace, Saved Macros & Compare Mode
   const [traceSheetState, setTraceSheetState] = useState<{
     trace: RunTrace;
     messageId?: string;
@@ -356,7 +313,10 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   } | null>(null);
   const [macrosSheetOpen, setMacrosSheetOpen] = useState(false);
   const [compareEnabled, setCompareEnabled] = useState(false);
-  const [compareModelIds, setCompareModelIds] = useState<string[]>(['demo-sandbox', 'gemini-4-hydrogen']);
+  const [compareModelIds, setCompareModelIds] = useState<string[]>([
+    'demo-sandbox',
+    'gemini-4-hydrogen',
+  ]);
   const [compareLastPrompt, setCompareLastPrompt] = useState('');
   const [compareLastAttachments, setCompareLastAttachments] = useState<ChatAttachment[]>([]);
   const [compareResults, setCompareResults] = useState<CompareResultItem[]>([]);
@@ -392,7 +352,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
 
-  // Part 3: Projects, Command Palette, Plan-then-execute, Message Branching & Verify
+  // Projects, Command Palette, Plan-then-execute, Message Branching & Verify
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [planMode, setPlanMode] = useState(false);
@@ -411,20 +371,29 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const lastThread = useRef(activeConversationId);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
-  const sourceMenuRef = useRef<HTMLDivElement | null>(null);
+  const modeDropdownRef = useRef<HTMLDivElement | null>(null);
+  const plusMenuRef = useRef<HTMLDivElement | null>(null);
+  const plusButtonRef = useRef<HTMLButtonElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const speechTimerRef = useRef<number | null>(null);
 
   const activeConv = conversations.find((c) => c.id === activeConversationId) ?? conversations[0];
-  const inspectedTrace = activeConv?.messages.find(message => message.id === traceSheetState?.messageId)?.runTrace
-    ?? traceSheetState?.trace;
+  const inspectedTrace =
+    activeConv?.messages.find((message) => message.id === traceSheetState?.messageId)?.runTrace ??
+    traceSheetState?.trace;
   const dockTrace = Boolean(traceSheetState && wideWorkspace && !canvasOpen && !codeWorkspaceOpen);
   const activeAgent = agents.find((a) => a.id === activeConv?.agentId) ?? agents[0];
   const activeProject = activeConv?.projectId
-    ? projects.find((p) => p.id === activeConv.projectId) ?? null
+    ? (projects.find((p) => p.id === activeConv.projectId) ?? null)
     : null;
   const allCatalogModels = useMemo(
-    () => getAvailableModels(providerKeys, dynamicModels, settings.manualModelOverrides ?? [], providerValidation),
+    () =>
+      getAvailableModels(
+        providerKeys,
+        dynamicModels,
+        settings.manualModelOverrides ?? [],
+        providerValidation
+      ),
     [dynamicModels, providerKeys, providerValidation, settings.manualModelOverrides]
   );
   const orchestratorModels = useMemo(
@@ -441,9 +410,19 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const activeModelShort = getShortModelName(activeModel);
   const activeEffort: EffortLevel = activeConv?.effort ?? activeAgent.defaultEffort;
   const activeChatMode: ChatMode = activeConv?.chatMode ?? 'professional';
+  const activeModeMeta = CHAT_MODES_META[activeChatMode];
+  const ActiveModeIcon = MODE_ICONS[activeChatMode];
   const activeKnowledgeSource: KnowledgeSourceMode = activeConv?.knowledgeSource ?? 'auto';
   const activeStudyInstructions = activeConv?.studyInstructions ?? DEFAULT_STUDY_INSTRUCTIONS;
   const resolvedA2uiMode: A2uiMode = resolveA2uiMode(settings);
+
+  const showModePicker = shouldShowChatModePicker({
+    messageCount: activeConv?.messages.length ?? 0,
+    pickedConversationIds,
+    activeConversationId: activeConv?.id ?? null,
+    compareResultsCount: compareResults.length,
+    hasPendingPlanDraft: Boolean(pendingPlanDraft),
+  });
 
   const cycleA2uiMode = () => {
     const nextMode: A2uiMode =
@@ -465,10 +444,34 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     servers,
     activeProject?.allowedServerIds ?? null
   );
-  const activeToolsCount = (activeChatMode === 'professional' || activeChatMode === 'coding') ? tools.length : 0;
+  const activeToolsCount =
+    activeChatMode === 'professional' || activeChatMode === 'coding' ? tools.length : 0;
   const lastMsg = activeConv?.messages[activeConv.messages.length - 1];
+
+  const showTypingIndicator = Boolean(
+    isRunning &&
+      !pendingApproval &&
+      (!lastMsg ||
+        lastMsg.role !== 'assistant' ||
+        (!lastMsg.content &&
+          !lastMsg.reasoning &&
+          (!lastMsg.toolCalls || lastMsg.toolCalls.length === 0)))
+  );
+
   useEffect(() => {
-    if (!voiceReplies || voiceConversationId.current !== activeConversationId || isRunning || lastMsg?.role !== 'assistant' || lastMsg.isStreaming || lastMsg.error || !lastMsg.content || spokenReplyId.current === lastMsg.id || !('speechSynthesis' in window)) return;
+    if (
+      !voiceReplies ||
+      voiceConversationId.current !== activeConversationId ||
+      isRunning ||
+      lastMsg?.role !== 'assistant' ||
+      lastMsg.isStreaming ||
+      lastMsg.error ||
+      !lastMsg.content ||
+      spokenReplyId.current === lastMsg.id ||
+      !('speechSynthesis' in window)
+    ) {
+      return;
+    }
     spokenReplyId.current = lastMsg.id;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(stripMarkdownForSpeech(lastMsg.content));
@@ -477,7 +480,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     setSpeakingMsgId(lastMsg.id);
     window.speechSynthesis.speak(utterance);
   }, [voiceReplies, lastMsg, isRunning, activeConversationId]);
-
 
   const availableResources = useMemo(() => {
     const items: Array<{ server: McpServerConfig; resource: McpResource }> = [];
@@ -570,12 +572,14 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     lastMsg?.isStreaming,
     lastMsg?.toolCalls?.length,
     lastMsg?.error,
+    showTypingIndicator,
   ]);
 
   useEffect(() => {
     recognitionRef.current?.stop();
     setIsListening(false);
-    setSourceMenuOpen(false);
+    setModeDropdownOpen(false);
+    setPlusMenuOpen(false);
     setCanvasOpen(false);
     setCodeWorkspaceOpen(false);
     setVoiceReplies(false);
@@ -600,14 +604,26 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   }, [focusRunning, focusPhase, settings.hapticsEnabled]);
 
   useEffect(() => {
-    if (!sourceMenuOpen) return;
+    if (!modeDropdownOpen && !plusMenuOpen) return;
     const handlePointerDown = (ev: MouseEvent) => {
-      if (sourceMenuRef.current && !sourceMenuRef.current.contains(ev.target as Node)) {
-        setSourceMenuOpen(false);
+      const target = ev.target as Node;
+      if (modeDropdownOpen && modeDropdownRef.current && !modeDropdownRef.current.contains(target)) {
+        setModeDropdownOpen(false);
+      }
+      if (
+        plusMenuOpen &&
+        plusMenuRef.current &&
+        !plusMenuRef.current.contains(target) &&
+        !plusButtonRef.current?.contains(target)
+      ) {
+        setPlusMenuOpen(false);
       }
     };
     const handleKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setSourceMenuOpen(false);
+      if (ev.key === 'Escape') {
+        setModeDropdownOpen(false);
+        setPlusMenuOpen(false);
+      }
     };
     window.addEventListener('mousedown', handlePointerDown);
     window.addEventListener('keydown', handleKey);
@@ -615,7 +631,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
       window.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKey);
     };
-  }, [sourceMenuOpen]);
+  }, [modeDropdownOpen, plusMenuOpen]);
 
   useEffect(() => {
     const handleGlobalKeyDown = (ev: KeyboardEvent) => {
@@ -637,15 +653,50 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     };
   }, []);
 
+  const handleStartFreshChat = () => {
+    startNewConversation(activeAgent.id, activeModel.id);
+    const nextConvId = useHubStore.getState().activeConversationId;
+    if (nextConvId) {
+      setPickedConversationIds((prev) => {
+        if (!prev[nextConvId]) return prev;
+        const copy = { ...prev };
+        delete copy[nextConvId];
+        return copy;
+      });
+    }
+  };
+
+  const handleChooseInitialMode = (mode: ChatMode) => {
+    triggerHaptic(settings.hapticsEnabled, 'light');
+    setChatMode(mode);
+    const key = activeConv?.id ?? '__new__';
+    setPickedConversationIds((prev) => ({ ...prev, [key]: true }));
+    window.setTimeout(() => composerRef.current?.focus(), 80);
+  };
+
   const handleFilesSelected = async (files: FileList | File[]) => {
     setUploadError('');
     const { attachments: parsed, errors } = await processUploadedFiles(files);
-    if (files.length + attachments.length > 4) errors.push('Up to four attachments can be added per message.');
+    if (files.length + attachments.length > 4) {
+      errors.push('Up to four attachments can be added per message.');
+    }
     if (errors.length > 0) setUploadError(errors.join(' '));
     if (parsed.length > 0) {
       setAttachments((prev) => {
         const unique = [...prev];
-        for (const file of parsed) if (!unique.some(existing => existing.name === file.name && existing.size === file.size && existing.textContent === file.textContent && existing.dataBase64 === file.dataBase64)) unique.push(file);
+        for (const file of parsed) {
+          if (
+            !unique.some(
+              (existing) =>
+                existing.name === file.name &&
+                existing.size === file.size &&
+                existing.textContent === file.textContent &&
+                existing.dataBase64 === file.dataBase64
+            )
+          ) {
+            unique.push(file);
+          }
+        }
         return unique.slice(0, 4);
       });
       if (activeKnowledgeSource === 'auto') {
@@ -673,7 +724,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     setAttachments([]);
     setUploadError('');
     setStudyPlanOpen(false);
-    setSourceMenuOpen(false);
+    setPlusMenuOpen(false);
+    setModeDropdownOpen(false);
     setMcpPickerMode(null);
     triggerHaptic(settings.hapticsEnabled, 'light');
 
@@ -762,7 +814,9 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         textContent: content,
       };
       setAttachments((prev) => [...prev, attachment].slice(0, 4));
-      setInput((prev) => prev.replace(/(?:^|\s)@[^\s]*$/, (m) => (m.startsWith(' ') ? ' ' : '')).trimStart());
+      setInput((prev) =>
+        prev.replace(/(?:^|\s)@[^\s]*$/, (m) => (m.startsWith(' ') ? ' ' : '')).trimStart()
+      );
       setMcpPickerMode(null);
       setMcpPickerQuery('');
       triggerHaptic(settings.hapticsEnabled, 'light');
@@ -826,17 +880,11 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     if (isRunning) return;
     followLatest.current = true;
     setStudyPlanOpen(false);
-    setSourceMenuOpen(false);
+    setPlusMenuOpen(false);
+    setModeDropdownOpen(false);
     setMcpPickerMode(null);
     triggerHaptic(settings.hapticsEnabled, 'light');
     await sendMessage(promptText, displayText ? { displayText } : undefined);
-  };
-
-  const handleCycleEffort = () => {
-    const order: EffortLevel[] = ['low', 'medium', 'high'];
-    const next = order[(order.indexOf(activeEffort) + 1) % order.length];
-    triggerHaptic(settings.hapticsEnabled, 'light');
-    setActiveEffort(next);
   };
 
   const handleToggleVoiceDictation = () => {
@@ -853,7 +901,9 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     };
     const SpeechRec = win.SpeechRecognition ?? win.webkitSpeechRecognition;
     if (!SpeechRec) {
-      setSpeechNotice('Voice dictation is unavailable in this browser. Use your keyboard mic or Chrome/Safari.');
+      setSpeechNotice(
+        'Voice dictation is unavailable in this browser. Use your keyboard mic or Chrome/Safari.'
+      );
       if (speechTimerRef.current !== null) window.clearTimeout(speechTimerRef.current);
       speechTimerRef.current = window.setTimeout(() => setSpeechNotice(''), 3500);
       return;
@@ -914,7 +964,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const handleShareMessage = async (content: string) => {
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
-        await navigator.share({ title: 'MCP Hub Study Notes', text: content });
+        await navigator.share({ title: 'MCP Hub Notes', text: content });
         return;
       } catch {
         // user cancelled share sheet
@@ -941,7 +991,11 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     });
   };
 
-  const handleOpenInCanvas = (payload: MarkdownCanvasRequest, messageId: string, block: number) => {
+  const handleOpenInCanvas = (
+    payload: MarkdownCanvasRequest,
+    messageId: string,
+    block: number
+  ) => {
     const id = JSON.stringify([messageId, block]);
     if (canvasArtifact?.id !== id) setCanvasArtifact({ ...payload, id });
     setCanvasOpen(true);
@@ -996,9 +1050,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     }
   };
 
-  const starterPrompts = STARTER_PROMPTS_BY_MODE[activeChatMode];
-
-  // Find index of latest non-streaming study response for quick follow-up chips
   const lastAssistantIdx = useMemo(() => {
     const msgs = activeConv?.messages ?? [];
     for (let i = msgs.length - 1; i >= 0; i--) {
@@ -1018,10 +1069,11 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   }, [activeConv?.messages]);
 
   const codeOrchestration = settings.codeOrchestration ?? DEFAULT_SETTINGS.codeOrchestration!;
+  const sidebarHidden =
+    canvasOpen || codeWorkspaceOpen || dockTrace || settings.chatLayout === 'focus';
 
   return (
     <div
-      style={{ backgroundColor: 'var(--m3-surface)' }}
       className="chat-workspace flex h-full min-h-0"
       onDragOver={(e) => {
         e.preventDefault();
@@ -1038,19 +1090,16 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         }
       }}
     >
-      {/* Desktop Conversation History Sidebar (yields space cleanly when Pro Canvas is open) */}
+      {/* Desktop Conversation History Sidebar */}
       <aside
-        style={{
-          backgroundColor: 'var(--m3-surface-container)',
-          borderColor: 'var(--m3-outline)',
-        }}
-        className={`${canvasOpen || codeWorkspaceOpen || dockTrace || settings.chatLayout === 'focus' ? 'hidden' : 'hidden xl:flex'} chat-history shrink-0 flex-col border-r`}
+        style={{ borderColor: 'var(--m3-outline)' }}
+        className={`${sidebarHidden ? 'hidden' : 'hidden xl:flex'} chat-history shrink-0 flex-col border-r bg-[var(--hub-surface-glass)]`}
       >
         <div className="mb-3">
-          <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+          <h2 className="font-display text-sm font-semibold text-[var(--hub-ink)]">
             Conversations
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-[var(--hub-muted)]">
             {authUser ? 'Account synced' : 'Local history'} · {conversations.length} saved
           </p>
         </div>
@@ -1059,7 +1108,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
             conversations={conversations}
             activeConversationId={activeConv?.id ?? null}
             onSelect={selectConversation}
-            onNewChat={() => startNewConversation(activeAgent.id, activeModel.id)}
+            onNewChat={handleStartFreshChat}
             onRename={renameConversation}
             onDelete={deleteConversation}
           />
@@ -1069,146 +1118,172 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
       {/* Main Chat Pane */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
         {isDragging && (
-          <div className="absolute inset-3 z-30 rounded-[28px] border-2 border-dashed border-blue-500 bg-blue-500/10 backdrop-blur-xs flex items-center justify-center pointer-events-none">
-            <div className="px-5 py-3 rounded-2xl bg-white dark:bg-slate-900 shadow-lg text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-              <Upload className="w-4 h-4 text-blue-500" />
+          <div className="absolute inset-3 z-30 rounded-[28px] border-2 border-dashed border-[var(--m3-primary)] bg-[var(--m3-primary)]/10 backdrop-blur-xs flex items-center justify-center pointer-events-none">
+            <div className="px-5 py-3 rounded-2xl bg-[var(--m3-surface-container)] shadow-lg text-sm font-semibold text-[var(--hub-ink)] flex items-center gap-2">
+              <Upload className="w-4 h-4 text-[var(--m3-primary)]" />
               Drop images or study files to attach
             </div>
           </div>
         )}
 
-        {/* Clean 2-Row Mobile-First Header (Models completely separate from Agents) */}
-        <header
-          className="chat-toolbar shrink-0 px-3 sm:px-5 py-2.5 border-b space-y-2"
-        >
-          {/* Row 1: Primary Model Picker | Separate Agent Picker | History + New Chat */}
-          <div className="chat-toolbar-top flex items-center justify-between gap-2">
-            <div className="chat-identities flex items-center gap-1.5 min-w-0 flex-1">
-              <button
-                type="button"
-                data-testid="model-picker-btn"
-                onClick={() => setModelSheetOpen(true)}
-                aria-label={`Model: ${activeModelShort}, switch model`}
-                className="min-h-[38px] px-2.5 sm:px-3 py-1 rounded-2xl text-sm font-display font-semibold text-slate-950 dark:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800/80 inline-flex items-center gap-1.5 whitespace-nowrap min-w-0 transition-colors"
-              >
-                {activeModel.provider === 'gemini' ? (
-                  <Sparkles style={{ color: 'var(--m3-primary)' }} className="w-4 h-4 shrink-0" />
-                ) : (
-                  <Cpu style={{ color: 'var(--m3-primary)' }} className="w-4 h-4 shrink-0" />
-                )}
-                <span className="truncate max-w-[128px] sm:max-w-[220px]">
-                  {activeModel.id === 'cloud-auto' ? (
-                    <>
-                      <span className="sm:hidden">Auto model</span>
-                      <span className="hidden sm:inline">{activeModelShort}</span>
-                    </>
-                  ) : activeModelShort}
-                </span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              </button>
+        {/* Minimal Single-Row Header */}
+        <header className="chat-toolbar shrink-0 px-3 sm:px-5 py-2 border-b flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(true)}
+              aria-label="Open chat history"
+              className={`${sidebarHidden ? '' : 'xl:hidden'} min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[var(--hub-muted)] hover:text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container-high)] transition-colors shrink-0`}
+            >
+              <History className="w-4 h-4" />
+            </button>
 
-              <span className="text-slate-300 dark:text-slate-700 shrink-0 select-none" aria-hidden="true">
-                /
+            {showModePicker ? (
+              <span className="font-display text-sm font-semibold text-[var(--hub-ink)] truncate px-1">
+                New Conversation
               </span>
+            ) : (
+              /* Active Mode Chip with Dropdown Switcher */
+              <div ref={modeDropdownRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  data-testid="chat-mode-dropdown-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={modeDropdownOpen}
+                  onClick={() => setModeDropdownOpen((v) => !v)}
+                  style={{
+                    backgroundColor: activeModeMeta.accentTintBg,
+                    color:
+                      activeChatMode === 'study'
+                        ? 'var(--hub-on-secondary-container)'
+                        : 'var(--m3-on-primary-container)',
+                    borderColor: `color-mix(in srgb, ${activeModeMeta.accentHex} 28%, transparent)`,
+                  }}
+                  className="min-h-[38px] px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity hover:opacity-90"
+                >
+                  <ActiveModeIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{activeModeMeta.shortLabel}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                </button>
 
-              <button
-                type="button"
-                data-testid="agent-picker-btn"
-                onClick={() => setAgentSheetOpen(true)}
-                aria-label={`Agent: ${activeAgent.name}, switch agent`}
-                style={{
-                  backgroundColor: 'var(--m3-surface-container-high)',
-                  borderColor: 'var(--m3-outline)',
-                }}
-                className="min-h-[34px] px-2.5 py-1 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap min-w-0 transition-opacity hover:opacity-90"
-              >
-                <span className="truncate max-w-[92px] sm:max-w-[150px]">{activeAgent.name}</span>
-                <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
-              </button>
-            </div>
+                <AnimatePresence>
+                  {modeDropdownOpen && (
+                    <motion.div
+                      role="menu"
+                      aria-label="Switch chat mode"
+                      data-testid="chat-mode-menu"
+                      variants={popoverVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className="absolute left-0 top-full mt-2 z-40 w-64 max-w-[calc(100vw-24px)] rounded-[20px] border border-[var(--m3-outline)] bg-[var(--m3-surface-container-high)]/95 backdrop-blur-xl p-1.5 shadow-xl space-y-0.5"
+                    >
+                      {CHAT_MODE_ORDER.map((id) => {
+                        const meta = CHAT_MODES_META[id];
+                        const Icon = MODE_ICONS[id];
+                        const active = activeChatMode === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            data-testid={`chat-mode-${id}`}
+                            onClick={() => {
+                              triggerHaptic(settings.hapticsEnabled, 'light');
+                              setChatMode(id);
+                              setModeDropdownOpen(false);
+                            }}
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: meta.accentTintBg,
+                                    color:
+                                      id === 'study'
+                                        ? 'var(--hub-on-secondary-container)'
+                                        : 'var(--m3-on-primary-container)',
+                                  }
+                                : undefined
+                            }
+                            className="w-full min-h-[46px] px-3 py-2 rounded-2xl text-left flex items-center justify-between gap-2.5 text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] transition-colors"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Icon
+                                style={{ color: meta.accentHex }}
+                                className="w-4 h-4 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold flex items-center gap-1.5">
+                                  <span>{meta.label}</span>
+                                  {(id === 'professional' || id === 'coding') && tools.length > 0 && (
+                                    <span className="text-[10px] opacity-75 font-mono tabular-nums">
+                                      · {tools.length} tools
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] opacity-75 truncate">
+                                  {meta.tagline}
+                                </div>
+                              </div>
+                            </div>
+                            {active && <Check className="w-4 h-4 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
 
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                data-testid="command-palette-btn"
-                onClick={() => setCommandPaletteOpen(true)}
-                aria-label="Open command palette"
-                title="Command Palette (Ctrl/Cmd+K)"
-                style={{
-                  backgroundColor: 'var(--m3-surface-container-high)',
-                  borderColor: 'var(--m3-outline)',
-                }}
-                className="min-h-[34px] px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 hover:opacity-90"
-              >
-                <Command className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline font-mono text-[11px]">⌘K</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setHistoryOpen(true)}
-                aria-label="Open chat history"
-                className={`${settings.chatLayout === 'focus' || canvasOpen || codeWorkspaceOpen || dockTrace ? '' : 'xl:hidden'} min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors`}
-              >
-                <History className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => startNewConversation(activeAgent.id, activeModel.id)}
-                aria-label="New conversation"
-                className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
-              >
-                <MessageSquarePlus className="w-5 h-5" />
-              </button>
-            </div>
+            {/* Model Switcher Pill */}
+            <button
+              type="button"
+              data-testid="model-picker-btn"
+              onClick={() => setModelSheetOpen(true)}
+              aria-label={`Model: ${activeModelShort}, switch model`}
+              className="min-h-[38px] px-2.5 sm:px-3 rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface-container)]/85 text-xs font-semibold text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container-high)] inline-flex items-center gap-1.5 whitespace-nowrap min-w-0 transition-colors"
+            >
+              {activeModel.provider === 'gemini' ? (
+                <Sparkles style={{ color: 'var(--m3-primary)' }} className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Cpu style={{ color: 'var(--m3-primary)' }} className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="truncate max-w-[116px] sm:max-w-[200px]">
+                {activeModel.id === 'cloud-auto' ? (
+                  <>
+                    <span className="sm:hidden">Auto</span>
+                    <span className="hidden sm:inline">{activeModelShort}</span>
+                  </>
+                ) : (
+                  activeModelShort
+                )}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-[var(--hub-muted)] shrink-0" />
+            </button>
           </div>
 
-          <div className="chat-toolbar-modes">
-            <div
-              role="group"
-              aria-label="Chat mode"
-              style={{ backgroundColor: 'var(--m3-surface-container-high)' }}
-              className="chat-mode-selector inline-flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] p-0.5 rounded-full"
-            >
-              {CHAT_MODE_CONFIG.map(({ id, label, Icon }) => {
-                const active = activeChatMode === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={active}
-                    data-testid={`chat-mode-${id}`}
-                    onClick={() => {
-                      triggerHaptic(settings.hapticsEnabled, 'light');
-                      setChatMode(id);
-                    }}
-                    style={
-                      active
-                        ? {
-                            backgroundColor: 'var(--m3-primary-container)',
-                            color: 'var(--m3-on-primary-container)',
-                          }
-                        : undefined
-                    }
-                    className={`min-h-[32px] px-2.5 sm:px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
-                      active
-                        ? 'shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{label}</span>
-                    {(id === 'professional' || id === 'coding') && (
-                      <span className="tab-tool-count text-[10px] opacity-75 font-mono tabular-nums">
-                        {tools.length}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!showModePicker && activeChatMode === 'study' && focusRunning && (
+              <button
+                type="button"
+                onClick={() => setFocusRunning(false)}
+                aria-label="Pause focus timer"
+                style={{
+                  backgroundColor: 'var(--hub-secondary-container)',
+                  color: 'var(--hub-on-secondary-container)',
+                }}
+                className="min-h-[38px] px-2.5 rounded-full text-xs font-semibold tabular-nums inline-flex items-center gap-1"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>{formatPomodoroTime(focusSecondsLeft)}</span>
+              </button>
+            )}
 
-            <div className="chat-toolbar-actions">
-              {((activeChatMode === 'professional' || activeChatMode === 'coding') || canvasArtifact) && (
+            {!showModePicker &&
+              (activeChatMode === 'professional' ||
+                activeChatMode === 'coding' ||
+                Boolean(canvasArtifact)) && (
                 <button
                   type="button"
                   data-testid="pro-canvas-toggle-btn"
@@ -1224,1775 +1299,1773 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                           borderColor: 'var(--m3-primary)',
                         }
                       : {
-                          backgroundColor: 'var(--m3-surface-container-high)',
+                          backgroundColor: 'var(--m3-surface-container)',
                           borderColor: 'var(--m3-outline)',
                         }
                   }
-                  className="min-h-[32px] px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:opacity-90"
+                  className="min-h-[38px] px-3 rounded-full border text-xs font-semibold text-[var(--hub-ink)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:opacity-90"
                 >
                   <PanelRight className="w-3.5 h-3.5" />
-                  <span className="chat-canvas-label">Canvas</span>
+                  <span className="hidden sm:inline">Canvas</span>
                 </button>
               )}
 
-              <ChatActionGroup placement="toolbar" label="Chat tools">
-                {activeChatMode === 'study' && (
-                  <>
-                    {/* Compact Pomodoro Timer */}
-                    <div
-                      style={{
-                        backgroundColor: focusRunning
-                          ? 'var(--m3-primary-container)'
-                          : 'var(--m3-surface-container-high)',
-                        borderColor: 'var(--m3-outline)',
-                        color: focusRunning ? 'var(--m3-on-primary-container)' : undefined,
-                      }}
-                      className="min-h-[32px] px-2 rounded-full border inline-flex items-center gap-1 text-[11px] font-medium tabular-nums shrink-0"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic(settings.hapticsEnabled, 'light');
-                          setFocusRunning((r) => !r);
-                        }}
-                        aria-label={focusRunning ? 'Pause focus timer' : 'Start 25m focus timer'}
-                        className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-200"
-                      >
-                        <Timer className="w-3.5 h-3.5 shrink-0" />
-                        <span>{formatPomodoroTime(focusSecondsLeft)}</span>
-                        {focusRunning ? (
-                          <Pause className="w-3 h-3 shrink-0" />
-                        ) : (
-                          <Play className="w-3 h-3 shrink-0" />
-                        )}
-                      </button>
-                      {focusSecondsLeft !== (focusPhase === 'focus' ? 25 * 60 : 5 * 60) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFocusRunning(false);
-                            setFocusPhase('focus');
-                            setFocusSecondsLeft(25 * 60);
-                          }}
-                          aria-label="Reset focus timer"
-                          className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Saved Study Vault */}
-                    <button
-                      type="button"
-                      data-testid="study-vault-btn"
-                      onClick={() => setVaultOpen(true)}
-                      aria-label={`Saved study notes (${savedStudyNotes.length})`}
-                      style={{
-                        backgroundColor: 'var(--m3-surface-container-high)',
-                        borderColor: 'var(--m3-outline)',
-                      }}
-                      className="min-h-[32px] px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                    >
-                      <Bookmark className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Vault</span>
-                      {savedStudyNotes.length > 0 && (
-                        <span className="text-[11px] font-mono tabular-nums opacity-80">
-                          {savedStudyNotes.length}
-                        </span>
-                      )}
-                    </button>
-
-                    {/* Study Plan Preset Toggle */}
-                    <button
-                      type="button"
-                      data-testid="study-plan-btn"
-                      onClick={() => setStudyPlanOpen((v) => !v)}
-                      aria-expanded={studyPlanOpen}
-                      style={
-                        studyPlanOpen
-                          ? {
-                              backgroundColor: 'var(--m3-primary-container)',
-                              color: 'var(--m3-on-primary-container)',
-                              borderColor: 'var(--m3-primary)',
-                            }
-                          : {
-                              backgroundColor: 'var(--m3-surface-container-high)',
-                              borderColor: 'var(--m3-outline)',
-                            }
-                      }
-                      className="min-h-[32px] px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>Style</span>
-                      {studyPlanOpen ? (
-                        <ChevronUp className="w-3 h-3" />
-                      ) : (
-                        <ChevronDown className="w-3 h-3" />
-                      )}
-                    </button>
-                  </>
-                )}
-
-                {activeChatMode === 'professional' && (
+            {/* Overflow Menu for Secondary Chat Controls */}
+            <OverflowMenu
+              label="Chat options"
+              testId="chat-header-overflow-btn"
+              triggerClassName="min-h-[38px] min-w-[38px] rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] text-[var(--hub-muted)] hover:text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container-high)] flex items-center justify-center transition-colors"
+              menuClassName="min-w-[248px]"
+            >
+              {(close) => (
+                <div className="space-y-0.5 text-xs">
                   <button
                     type="button"
-                    data-testid="pro-plan-toggle"
+                    role="menuitem"
+                    data-testid="agent-picker-btn"
                     onClick={() => {
-                      triggerHaptic(settings.hapticsEnabled, 'light');
-                      setPlanMode((v) => !v);
+                      close();
+                      setAgentSheetOpen(true);
                     }}
-                    aria-pressed={planMode}
-                    title="Plan-then-execute: draft editable steps before running Pro tasks"
-                    style={
-                      planMode
-                        ? {
-                            backgroundColor: 'var(--m3-primary-container)',
-                            color: 'var(--m3-on-primary-container)',
-                            borderColor: 'var(--m3-primary)',
-                          }
-                        : {
-                            backgroundColor: 'var(--m3-surface-container-high)',
-                            borderColor: 'var(--m3-outline)',
-                          }
-                    }
-                    className="min-h-[32px] px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:opacity-90"
+                    className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center justify-between gap-2"
                   >
-                    <ListChecks className="w-3.5 h-3.5" />
-                    <span>Plan</span>
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <UserCheck className="w-4 h-4 text-[var(--hub-muted)] shrink-0" />
+                      <span className="truncate">Agent: {activeAgent.name}</span>
+                    </span>
+                    <span className="text-[11px] text-[var(--hub-muted)] capitalize shrink-0">
+                      {activeEffort}
+                    </span>
                   </button>
-                )}
 
-                {/* Active Project Workspace Pill */}
-                <button
-                  type="button"
-                  data-testid="project-picker-btn"
-                  onClick={() => setProjectsModalOpen(true)}
-                  aria-label={`Project workspace: ${activeProject ? activeProject.name : 'None'}`}
-                  style={
-                    activeProject
-                      ? {
-                          backgroundColor: 'var(--m3-primary-container)',
-                          color: 'var(--m3-on-primary-container)',
-                          borderColor: 'var(--m3-primary)',
-                        }
-                      : {
-                          backgroundColor: 'var(--m3-surface-container-high)',
-                          borderColor: 'var(--m3-outline)',
-                        }
-                  }
-                  className="min-h-[32px] px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:opacity-90"
-                >
-                  <FolderKanban className="w-3.5 h-3.5" />
-                  <span className="truncate max-w-[104px]">
-                    {activeProject ? activeProject.name : 'Project'}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="project-picker-btn"
+                    onClick={() => {
+                      close();
+                      setProjectsModalOpen(true);
+                    }}
+                    className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center justify-between gap-2"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <FolderKanban className="w-4 h-4 text-[var(--hub-muted)] shrink-0" />
+                      <span className="truncate">Project</span>
+                    </span>
+                    <span className="text-[11px] text-[var(--hub-muted)] truncate max-w-[90px]">
+                      {activeProject ? activeProject.name : 'None'}
+                    </span>
+                  </button>
 
-                {/* Live A2UI Interactive Widgets Mode Cycler (Smart / Always / Off) */}
-                <button
-                  type="button"
-                  data-testid="a2ui-toggle-btn"
-                  aria-pressed={resolvedA2uiMode !== 'off'}
-                  aria-label={`Interactive A2UI widgets: ${resolvedA2uiMode}. Tap to switch mode`}
-                  title={`A2UI Mode: ${resolvedA2uiMode.toUpperCase()} (tap to cycle Smart → Always → Off)`}
-                  onClick={cycleA2uiMode}
-                  style={
-                    resolvedA2uiMode !== 'off'
-                      ? {
-                          backgroundColor: 'var(--m3-primary-container)',
-                          color: 'var(--m3-on-primary-container)',
-                          borderColor: 'var(--m3-primary)',
-                        }
-                      : {
-                          backgroundColor: 'var(--m3-surface-container-high)',
-                          borderColor: 'var(--m3-outline)',
-                        }
-                  }
-                  className="min-h-[32px] px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:opacity-90"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>
-                    {resolvedA2uiMode === 'smart'
-                      ? 'A2UI · Smart'
-                      : resolvedA2uiMode === 'always'
-                        ? 'A2UI · Always'
-                        : 'A2UI · Off'}
-                  </span>
-                </button>
+                  {!showModePicker && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="compare-toggle-btn"
+                        onClick={() => {
+                          close();
+                          triggerHaptic(settings.hapticsEnabled, 'light');
+                          setCompareEnabled((v) => !v);
+                        }}
+                        className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center justify-between gap-2"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Columns className="w-4 h-4 text-[var(--hub-muted)]" />
+                          <span>Compare Models</span>
+                        </span>
+                        <span className="text-[11px] font-semibold text-[var(--m3-primary)]">
+                          {compareEnabled ? 'On' : 'Off'}
+                        </span>
+                      </button>
 
-                {/* Multi-Model Side-by-Side Compare Toggle */}
-                <button
-                  type="button"
-                  data-testid="compare-toggle-btn"
-                  aria-pressed={compareEnabled}
-                  title="Compare 2-3 models side by side"
-                  onClick={() => {
-                    triggerHaptic(settings.hapticsEnabled, 'light');
-                    setCompareEnabled((v) => !v);
-                  }}
-                  style={
-                    compareEnabled
-                      ? {
-                          backgroundColor: 'var(--m3-primary-container)',
-                          color: 'var(--m3-on-primary-container)',
-                          borderColor: 'var(--m3-primary)',
-                        }
-                      : {
-                          backgroundColor: 'var(--m3-surface-container-high)',
-                          borderColor: 'var(--m3-outline)',
-                        }
-                  }
-                  className="min-h-[32px] px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:opacity-90"
-                >
-                  <Columns className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Compare</span>
-                </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="a2ui-toggle-btn"
+                        onClick={() => {
+                          cycleA2uiMode();
+                        }}
+                        className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center justify-between gap-2"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <LayoutGrid className="w-4 h-4 text-[var(--hub-muted)]" />
+                          <span>A2UI Widgets</span>
+                        </span>
+                        <span className="text-[11px] capitalize font-semibold text-[var(--m3-primary)]">
+                          {resolvedA2uiMode}
+                        </span>
+                      </button>
 
-                {/* Effort Cycle Chip */}
-                <button
-                  type="button"
-                  onClick={handleCycleEffort}
-                  aria-label={`Reasoning effort: ${activeEffort}, tap to cycle`}
-                  data-testid="effort-chip"
-                  style={{
-                    backgroundColor: 'var(--m3-surface-container-high)',
-                    borderColor: 'var(--m3-outline)',
-                  }}
-                  className="min-h-[32px] px-2.5 rounded-full border text-xs font-medium capitalize text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0 hover:opacity-90"
-                >
-                  {activeEffort}
-                </button>
-              </ChatActionGroup>
-            </div>
+                      {activeChatMode === 'professional' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="pro-plan-toggle"
+                          onClick={() => {
+                            triggerHaptic(settings.hapticsEnabled, 'light');
+                            setPlanMode((v) => !v);
+                            close();
+                          }}
+                          className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center justify-between gap-2"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <ListChecks className="w-4 h-4 text-[var(--hub-muted)]" />
+                            <span>Plan-First Mode</span>
+                          </span>
+                          <span className="text-[11px] font-semibold text-[var(--m3-primary)]">
+                            {planMode ? 'On' : 'Off'}
+                          </span>
+                        </button>
+                      )}
+
+                      {activeChatMode === 'study' && (
+                        <>
+                          <div className="my-1 border-t border-[var(--m3-outline)]/65" />
+                          <div className="flex items-center justify-between px-3 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                triggerHaptic(settings.hapticsEnabled, 'light');
+                                setFocusRunning((r) => !r);
+                              }}
+                              className="inline-flex items-center gap-2 font-medium text-[var(--hub-ink)]"
+                            >
+                              <Timer className="w-4 h-4 text-[var(--hub-secondary)]" />
+                              <span>Focus ({formatPomodoroTime(focusSecondsLeft)})</span>
+                              {focusRunning ? (
+                                <Pause className="w-3.5 h-3.5" />
+                              ) : (
+                                <Play className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            {focusSecondsLeft !==
+                              (focusPhase === 'focus' ? 25 * 60 : 5 * 60) && (
+                              <button
+                                type="button"
+                                aria-label="Reset focus timer"
+                                onClick={() => {
+                                  setFocusRunning(false);
+                                  setFocusPhase('focus');
+                                  setFocusSecondsLeft(25 * 60);
+                                }}
+                                className="p-1 text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid="study-vault-btn"
+                            onClick={() => {
+                              close();
+                              setVaultOpen(true);
+                            }}
+                            className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center justify-between gap-2"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <Bookmark className="w-4 h-4 text-[var(--hub-muted)]" />
+                              <span>Study Vault</span>
+                            </span>
+                            <span className="text-[11px] tabular-nums text-[var(--hub-muted)]">
+                              {savedStudyNotes.length}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid="study-plan-btn"
+                            onClick={() => {
+                              close();
+                              setStudyPlanOpen((v) => !v);
+                            }}
+                            className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center justify-between gap-2"
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <SlidersHorizontal className="w-4 h-4 text-[var(--hub-muted)]" />
+                              <span>Study Style Drawer</span>
+                            </span>
+                            <span className="text-[11px] text-[var(--hub-muted)]">
+                              {studyPlanOpen ? 'Open' : 'Closed'}
+                            </span>
+                          </button>
+                        </>
+                      )}
+
+                      {'speechSynthesis' in window && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            spokenReplyId.current = lastMsg?.id;
+                            voiceConversationId.current = activeConversationId;
+                            if (voiceReplies) {
+                              window.speechSynthesis.cancel();
+                              setSpeakingMsgId(null);
+                            }
+                            setVoiceReplies(!voiceReplies);
+                            close();
+                          }}
+                          className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center justify-between gap-2"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Volume2 className="w-4 h-4 text-[var(--hub-muted)]" />
+                            <span>Voice Replies</span>
+                          </span>
+                          <span className="text-[11px] text-[var(--m3-primary)] font-semibold">
+                            {voiceReplies ? 'On' : 'Off'}
+                          </span>
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  <div className="my-1 border-t border-[var(--m3-outline)]/65" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="command-palette-btn"
+                    onClick={() => {
+                      close();
+                      setCommandPaletteOpen(true);
+                    }}
+                    className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center justify-between gap-2"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Command className="w-4 h-4 text-[var(--hub-muted)]" />
+                      <span>Command Palette</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-[var(--hub-muted)]">⌘K</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      close();
+                      handleStartFreshChat();
+                    }}
+                    className="w-full min-h-[40px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2"
+                  >
+                    <MessageSquarePlus className="w-4 h-4 text-[var(--m3-primary)]" />
+                    <span>New Conversation</span>
+                  </button>
+                </div>
+              )}
+            </OverflowMenu>
           </div>
-
-          {/* Collapsible Study Style & Response Structure Drawer */}
-          {activeChatMode === 'study' && studyPlanOpen && (
-            <div
-              style={{
-                backgroundColor: 'var(--m3-surface)',
-                borderColor: 'var(--m3-outline)',
-              }}
-              className="chat-study-style rounded-2xl border p-3 space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-900 dark:text-white">
-                  Study Teaching Method & Response Structure
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setStudyPlanOpen(false)}
-                  aria-label="Close study style panel"
-                  className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                >
-                  Done
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {STUDY_INSTRUCTION_PRESETS.map((preset) => {
-                  const isActive = activeStudyInstructions.trim() === preset.instructions.trim();
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      title={preset.shortHint}
-                      onClick={() => {
-                        setStudyInstructions(preset.instructions);
-                        triggerHaptic(settings.hapticsEnabled, 'light');
-                      }}
-                      style={
-                        isActive
-                          ? {
-                              backgroundColor: 'var(--m3-primary-container)',
-                              color: 'var(--m3-on-primary-container)',
-                              borderColor: 'var(--m3-primary)',
-                            }
-                          : {
-                              backgroundColor: 'var(--m3-surface-container-high)',
-                              borderColor: 'var(--m3-outline)',
-                            }
-                      }
-                      className="min-h-[32px] px-3 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 hover:opacity-90"
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <label htmlFor="study-instructions-input" className="sr-only">
-                Response structure instructions for Study Session
-              </label>
-              <textarea
-                id="study-instructions-input"
-                data-testid="study-instructions-textarea"
-                rows={3}
-                value={activeStudyInstructions}
-                onChange={(e) => setStudyInstructions(e.target.value)}
-                placeholder="Define the exact teaching style & structure..."
-                style={{
-                  backgroundColor: 'var(--m3-surface-container)',
-                  borderColor: 'var(--m3-outline)',
-                }}
-                className="w-full p-2.5 rounded-xl border text-xs leading-relaxed text-slate-900 dark:text-slate-100"
-              />
-            </div>
-          )}
         </header>
 
-        {activeChatMode === 'coding' && (
-          <CodeOrchestrationBar
-            orchestration={codeOrchestration}
-            availableModels={orchestratorModels}
-            activeModelId={activeModel.id}
-            codingSession={activeConv?.codingSession}
-            workspaceOpen={codeWorkspaceOpen}
-            onToggleWorkspace={() => {
-              setCodeWorkspaceOpen((v) => {
-                const next = !v;
-                if (next) setCanvasOpen(false);
-                return next;
-              });
-            }}
-            onSetOrchestrationMode={setCodeOrchestrationMode}
-            onSetExecutionStyle={setCodeExecutionStyle}
-            onChooseRole={(role) => {
-              setRoleSheet(role);
-              void syncModels();
-            }}
-            onToggleAutoRun={toggleCodeAutoRun}
+        {showModePicker ? (
+          <ChatModePicker
+            activeMode={activeChatMode}
+            toolsCount={tools.length}
+            modelLabel={activeModelShort}
+            onSelectMode={handleChooseInitialMode}
           />
-        )}
-
-        {compareEnabled && (
-          <CompareModelsPane
-            allModels={allCatalogModels}
-            selectedModelIds={compareModelIds}
-            results={compareResults}
-            lastPrompt={compareLastPrompt}
-            isRunning={isRunning}
-            a2uiEnabled={resolvedA2uiMode !== 'off'}
-            onToggleModel={(mId) => {
-              setCompareModelIds((prev) => {
-                if (prev.includes(mId)) {
-                  return prev.length > 1 ? prev.filter((id) => id !== mId) : prev;
-                }
-                return prev.length >= 3 ? [...prev.slice(1), mId] : [...prev, mId];
-              });
-            }}
-            onAcceptReply={(item) => {
-              void acceptComparedReply(compareLastPrompt, item, compareLastAttachments).then(() => {
-                setCompareResults([]);
-                setCompareEnabled(false);
-              });
-            }}
-            onClearResults={() => setCompareResults([])}
-            onCloseCompare={() => setCompareEnabled(false)}
-          />
-        )}
-
-        {/* Scrollable Editorial Message Stream */}
-        <div ref={scrollRef} onScroll={({ currentTarget }) => {
-          followLatest.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop <= 72;
-        }} className="chat-thread flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 py-5 space-y-6">
-          {(!activeConv || activeConv.messages.length === 0) && (
-            <div className="chat-empty max-w-xl mx-auto py-8 sm:py-12 text-center space-y-6">
-              <BrandMark className="chat-welcome-mark" />
-
-              <div className="space-y-1.5">
-                <h1 className="font-display text-2xl font-bold text-slate-950 dark:text-white text-balance">
-                  {activeChatMode === 'study'
-                    ? 'What do you want to master?'
-                    : activeChatMode === 'general'
-                      ? 'What are we working on?'
-                      : 'What would you like to build?'}
-                </h1>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  {activeModelShort} · {activeModel.id === 'cloud-auto' ? 'Automatic routing' : PROVIDER_INFO[activeModel.provider].name} ·{' '}
-                  {(activeChatMode === 'professional' || activeChatMode === 'coding')
-                    ? `${activeToolsCount} active MCP tool${activeToolsCount === 1 ? '' : 's'}`
-                    : activeChatMode === 'study'
-                      ? 'Study Mode with Flashcards, Quizzes & Reader'
-                      : 'General conversation'}
-                </p>
-              </div>
-
-              {activeChatMode === 'study' && (
-                <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  {STUDY_INSTRUCTION_PRESETS.slice(0, 4).map((preset) => {
-                    const selected = activeStudyInstructions.trim() === preset.instructions.trim();
+        ) : (
+          <>
+            {/* Collapsible Study Style Drawer */}
+            {activeChatMode === 'study' && studyPlanOpen && (
+              <div
+                style={{ borderColor: 'var(--m3-outline)' }}
+                className="mx-3 sm:mx-5 mt-2 rounded-2xl border bg-[var(--m3-surface-container)] p-3 space-y-2.5 shrink-0"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--hub-ink)]">
+                    Study Teaching Method &amp; Structure
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStudyPlanOpen(false)}
+                    aria-label="Close study style panel"
+                    className="text-xs text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
+                  >
+                    Done
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {STUDY_INSTRUCTION_PRESETS.map((preset) => {
+                    const isActive = activeStudyInstructions.trim() === preset.instructions.trim();
                     return (
                       <button
                         key={preset.id}
                         type="button"
+                        title={preset.shortHint}
                         onClick={() => {
                           setStudyInstructions(preset.instructions);
                           triggerHaptic(settings.hapticsEnabled, 'light');
                         }}
                         style={
-                          selected
+                          isActive
                             ? {
-                                backgroundColor: 'var(--m3-primary-container)',
-                                color: 'var(--m3-on-primary-container)',
-                                borderColor: 'var(--m3-primary)',
+                                backgroundColor: 'var(--hub-secondary-container)',
+                                color: 'var(--hub-on-secondary-container)',
+                                borderColor: 'var(--hub-secondary)',
                               }
                             : {
-                                backgroundColor: 'var(--m3-surface-container)',
+                                backgroundColor: 'var(--m3-surface)',
                                 borderColor: 'var(--m3-outline)',
                               }
                         }
-                        className="min-h-[34px] px-3 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                        className="min-h-[32px] px-3 rounded-full border text-xs font-medium text-[var(--hub-ink)] hover:opacity-90"
                       >
                         {preset.label}
                       </button>
                     );
                   })}
                 </div>
+                <textarea
+                  id="study-instructions-input"
+                  data-testid="study-instructions-textarea"
+                  rows={3}
+                  value={activeStudyInstructions}
+                  onChange={(e) => setStudyInstructions(e.target.value)}
+                  placeholder="Define the exact teaching style & structure..."
+                  className="w-full p-2.5 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-xs leading-relaxed text-[var(--hub-ink)]"
+                />
+              </div>
+            )}
+
+            {activeChatMode === 'coding' && (
+              <CodeOrchestrationBar
+                orchestration={codeOrchestration}
+                availableModels={orchestratorModels}
+                activeModelId={activeModel.id}
+                codingSession={activeConv?.codingSession}
+                workspaceOpen={codeWorkspaceOpen}
+                onToggleWorkspace={() => {
+                  setCodeWorkspaceOpen((v) => {
+                    const next = !v;
+                    if (next) setCanvasOpen(false);
+                    return next;
+                  });
+                }}
+                onSetOrchestrationMode={setCodeOrchestrationMode}
+                onSetExecutionStyle={setCodeExecutionStyle}
+                onChooseRole={(role) => {
+                  setRoleSheet(role);
+                  void syncModels();
+                }}
+                onToggleAutoRun={toggleCodeAutoRun}
+              />
+            )}
+
+            {compareEnabled && (
+              <CompareModelsPane
+                allModels={allCatalogModels}
+                selectedModelIds={compareModelIds}
+                results={compareResults}
+                lastPrompt={compareLastPrompt}
+                isRunning={isRunning}
+                a2uiEnabled={resolvedA2uiMode !== 'off'}
+                onToggleModel={(mId) => {
+                  setCompareModelIds((prev) => {
+                    if (prev.includes(mId)) {
+                      return prev.length > 1 ? prev.filter((id) => id !== mId) : prev;
+                    }
+                    return prev.length >= 3 ? [...prev.slice(1), mId] : [...prev, mId];
+                  });
+                }}
+                onAcceptReply={(item) => {
+                  void acceptComparedReply(compareLastPrompt, item, compareLastAttachments).then(
+                    () => {
+                      setCompareResults([]);
+                      setCompareEnabled(false);
+                    }
+                  );
+                }}
+                onClearResults={() => setCompareResults([])}
+                onCloseCompare={() => setCompareEnabled(false)}
+              />
+            )}
+
+            {/* Scrollable Message Stream */}
+            <div
+              ref={scrollRef}
+              onScroll={({ currentTarget }) => {
+                followLatest.current =
+                  currentTarget.scrollHeight -
+                    currentTarget.clientHeight -
+                    currentTarget.scrollTop <=
+                  72;
+              }}
+              className="chat-thread flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 pt-5 pb-8 space-y-5"
+            >
+              {(!activeConv || activeConv.messages.length === 0) && (
+                <div className="chat-empty max-w-lg mx-auto py-8 sm:py-12 text-center space-y-3">
+                  <span
+                    style={{
+                      background: activeModeMeta.accentTintBg,
+                      color:
+                        activeChatMode === 'study'
+                          ? 'var(--hub-on-secondary-container)'
+                          : 'var(--m3-on-primary-container)',
+                    }}
+                    className="w-12 h-12 rounded-2xl inline-flex items-center justify-center mx-auto"
+                  >
+                    <ActiveModeIcon className="w-5 h-5" />
+                  </span>
+                  <h1 className="font-display text-2xl font-bold text-[var(--hub-ink)] text-balance">
+                    {activeChatMode === 'study'
+                      ? 'What do you want to master?'
+                      : activeChatMode === 'general'
+                        ? 'What are we working on?'
+                        : 'What would you like to build?'}
+                  </h1>
+                  <p className="text-sm text-[var(--hub-muted)]">
+                    {(() => {
+                      const providerLabel =
+                        activeModel.id === 'cloud-auto'
+                          ? 'Automatic routing'
+                          : PROVIDER_INFO[activeModel.provider].name;
+                      const showProvider =
+                        providerLabel.toLowerCase() !== activeModelShort.toLowerCase();
+                      return (
+                        <>
+                          {activeModelShort}
+                          {showProvider ? ` · ${providerLabel}` : ''}
+                          {(activeChatMode === 'professional' || activeChatMode === 'coding') &&
+                            ` · ${activeToolsCount} active MCP tool${activeToolsCount === 1 ? '' : 's'}`}
+                        </>
+                      );
+                    })()}
+                  </p>
+                </div>
               )}
 
-              <div className="chat-starter-grid text-left w-full min-w-0">
-                {starterPrompts.map((item) => (
-                  <button
-                    key={item.label}
-                    type="button"
-                    onClick={() => void handleQuickPrompt(item.prompt)}
-                    style={{
-                      backgroundColor: 'var(--m3-surface-container)',
-                      borderColor: 'var(--m3-outline)',
-                    }}
-                    className="chat-starter workspace-card border"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-semibold">{item.label}</div>
-                      <div className="chat-starter-description">{item.prompt}</div>
-                    </div>
-                    <ArrowUpRight size={16} aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeConv?.messages.map((msg, msgIdx) => {
-            if (msg.role === 'system_notice') {
-              return (
-                <div
-                  key={msg.id}
-                  data-testid="fallback-notice"
-                  style={{
-                    backgroundColor: 'var(--m3-primary-container)',
-                    color: 'var(--m3-on-primary-container)',
-                  }}
-                  className="max-w-3xl mx-auto rounded-2xl px-3.5 py-2.5 text-xs flex items-center gap-2"
-                >
-                  <Info className="w-4 h-4 shrink-0" />
-                  <span>{msg.content}</span>
-                </div>
-              );
-            }
-
-            if (msg.role === 'user') {
-              const isEditingThis = editingMsgId === msg.id;
-              return (
-                <motion.div
-                  key={msg.id}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={M3_EMPHASIZED_EASE}
-                  className="max-w-3xl mx-auto flex flex-col items-end gap-1.5 group"
-                >
-                  {msg.attachments && msg.attachments.length > 0 && (
-                    <div className="flex flex-wrap justify-end gap-2 max-w-[85%]">
-                      {msg.attachments.map((att) =>
-                        att.kind === 'image' && att.previewUrl ? (
-                          <img
-                            key={att.id}
-                            src={att.previewUrl}
-                            alt={att.name}
-                            className="w-28 h-28 object-cover rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs"
-                          />
-                        ) : (
-                          <div
-                            key={att.id}
-                            style={{
-                              backgroundColor: 'var(--m3-surface-container-high)',
-                              borderColor: 'var(--m3-outline)',
-                            }}
-                            className="px-3 py-1.5 rounded-xl border text-xs text-slate-800 dark:text-slate-200 inline-flex items-center gap-2"
-                          >
-                            <FileText className="w-3.5 h-3.5 shrink-0" />
-                            <span className="truncate max-w-[160px]">{att.name}</span>
-                            {isTabularAttachment(att) && (
-                              <button
-                                type="button"
-                                onClick={() => handleAnalyzeDatasetAttachment(att)}
-                                className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-semibold inline-flex items-center gap-1 hover:bg-blue-700"
-                              >
-                                <FileSpreadsheet className="w-3 h-3" />
-                                <span>Analyze</span>
-                              </button>
-                            )}
-                          </div>
-                        )
-                      )}
-                    </div>
-                  )}
-                  {isEditingThis ? (
+              {activeConv?.messages.map((msg, msgIdx) => {
+                if (msg.role === 'system_notice') {
+                  return (
                     <div
+                      key={msg.id}
+                      data-testid="fallback-notice"
                       style={{
-                        backgroundColor: 'var(--m3-surface-container)',
-                        borderColor: 'var(--m3-outline)',
+                        backgroundColor: 'var(--m3-primary-container)',
+                        color: 'var(--m3-on-primary-container)',
                       }}
-                      className="w-full max-w-[92%] rounded-2xl border p-3 space-y-2"
+                      className="max-w-3xl mx-auto rounded-2xl px-3.5 py-2.5 text-xs flex items-center gap-2"
                     >
-                      <textarea
-                        rows={3}
-                        value={editingMsgText}
-                        onChange={(e) => setEditingMsgText(e.target.value)}
-                        style={{
-                          backgroundColor: 'var(--m3-surface)',
-                          borderColor: 'var(--m3-outline)',
-                        }}
-                        className="w-full p-2.5 rounded-xl border text-sm text-slate-900 dark:text-white"
-                      />
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingMsgId(null);
-                            setEditingMsgText('');
-                          }}
-                          className="min-h-[34px] px-3 rounded-full text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-white"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!editingMsgText.trim() || isRunning}
-                          onClick={() => {
-                            const nextText = editingMsgText.trim();
-                            setEditingMsgId(null);
-                            setEditingMsgText('');
-                            void editAndRerunUserMessage(msg.id, nextText);
-                          }}
-                          style={{
-                            backgroundColor: 'var(--m3-primary)',
-                            color: 'var(--m3-on-primary)',
-                          }}
-                          className="min-h-[34px] px-4 rounded-full text-xs font-semibold disabled:opacity-50"
-                        >
-                          Save & Rerun
-                        </button>
-                      </div>
+                      <Info className="w-4 h-4 shrink-0" />
+                      <span>{msg.content}</span>
                     </div>
-                  ) : (
-                    <>
-                      <div
-                        style={{
-                          backgroundColor: 'var(--m3-primary)',
-                          color: 'var(--m3-on-primary)',
-                        }}
-                        className="max-w-[86%] rounded-[22px] rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed shadow-xs"
-                      >
-                        {msg.displayContent ?? msg.content}
-                      </div>
-                      {!isRunning && (
-                        <button
-                          type="button"
-                          data-testid={`edit-user-msg-${msg.id}`}
-                          onClick={() => {
-                            setEditingMsgId(msg.id);
-                            setEditingMsgText(msg.displayContent ?? msg.content);
-                          }}
-                          className="min-h-[28px] px-2 rounded-full text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          <span>Edit</span>
-                        </button>
-                      )}
-                    </>
-                  )}
-                </motion.div>
-              );
-            }
+                  );
+                }
 
-            const isStudyResponse = (msg.chatMode ?? activeChatMode) === 'study';
-            const msgModel = getModelById(msg.modelId ?? activeModel.id, dynamicModels);
-            const msgModelShort = getShortModelName(msgModel);
-            const savedNoteId = savedByMessageId.get(msg.id);
-            const isLatestCompleted = msgIdx === lastAssistantIdx;
-
-            return (
-              <motion.div
-                key={msg.id}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={M3_EMPHASIZED_EASE}
-                className="chat-reply max-w-3xl mx-auto min-w-0 space-y-2.5"
-              >
-                <div className="chat-reply-byline flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <div className="flex items-center gap-1.5 min-w-0 truncate">
-                    <Sparkles
-                      style={{ color: 'var(--m3-primary)' }}
-                      className="chat-reply-mark w-3.5 h-3.5 shrink-0"
-                    />
-                    <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-                      {activeAgent.name}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate">{msgModelShort}</span>
-                  </div>
-
-                  {isStudyResponse && msg.content.trim() && !msg.isStreaming && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setReaderState({
-                          title: activeConv?.title || 'Study Notes',
-                          content: msg.content,
-                          modelLabel: msgModelShort,
-                          citations: msg.citations,
-                        })
-                      }
-                      className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white inline-flex items-center gap-1 shrink-0"
+                if (msg.role === 'user') {
+                  const isEditingThis = editingMsgId === msg.id;
+                  return (
+                    <motion.div
+                      key={msg.id}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={M3_EMPHASIZED_EASE}
+                      className="max-w-3xl mx-auto flex flex-col items-end gap-1.5 group"
                     >
-                      <Maximize2 className="w-3.5 h-3.5" />
-                      <span>Focus Read</span>
-                    </button>
-                  )}
-                </div>
-
-                <ThinkingBlock
-                  reasoning={msg.reasoning ?? ''}
-                  isStreaming={msg.isStreaming}
-                  isStillThinking={Boolean(
-                    msg.isStreaming &&
-                      !msg.content &&
-                      (!msg.toolCalls || msg.toolCalls.length === 0)
-                  )}
-                  durationMs={msg.thinkingDurationMs}
-                />
-
-                {msg.toolCalls && msg.toolCalls.length > 0 && (
-                  <div className="space-y-1">
-                    {msg.toolCalls.map((tc) => (
-                      <ToolCallCard key={tc.id} record={tc} />
-                    ))}
-                  </div>
-                )}
-
-                {msg.codingPlan && (
-                  <CodingPlanCard
-                    plan={msg.codingPlan}
-                    messageId={msg.id}
-                    dynamicModels={dynamicModels}
-                    isRunning={isRunning}
-                    onApprovePlan={(id) => void approveCodingPlan(id)}
-                    onRevisePlan={(id, feedback) => void reviseCodingPlan(id, feedback)}
-                    onResumePlan={(id, mode) => void approveCodingPlan(id, mode)}
-                    onStopRun={stopRun}
-                    onUpdateRequirements={(id, reqs, extra) =>
-                      void updateCodingPlanRequirements(id, reqs, extra)
-                    }
-                    onToggleAutoRun={toggleCodeAutoRun}
-                    onOpenWorkspace={() => {
-                      setCanvasOpen(false);
-                      setCodeWorkspaceOpen(true);
-                    }}
-                  />
-                )}
-
-                {msg.content && (
-                  <div className="space-y-3">
-                    <article
-                      data-testid="assistant-response-card"
-                      onClick={(e) => {
-                        const target = e.target as HTMLElement;
-                        if (target.closest('button, a, pre, code, table, summary, details, svg')) return;
-                        if (isStudyResponse && !msg.isStreaming && msg.content.trim()) {
-                          setReaderState({
-                            title: activeConv?.title || 'Study Notes',
-                            content: msg.content,
-                            modelLabel: msgModelShort,
-                            citations: msg.citations,
-                          });
-                        }
-                      }}
-                      className={`chat-reply-content min-w-0 ${isStudyResponse && !msg.isStreaming ? 'cursor-pointer' : ''}`}
-                    >
-                      <MarkdownRenderer
-                        content={msg.content}
-                        isStreaming={msg.isStreaming}
-                        a2uiEnabled={resolvedA2uiMode !== 'off'}
-                        a2uiWidgetState={msg.a2uiWidgetState}
-                        onUpdateA2uiWidgetState={(patch) => updateMessageA2uiState(msg.id, patch)}
-                        onToggleA2ui={() => updateSettings({ a2uiMode: 'smart', a2uiEnabled: true })}
-                        onA2UIAction={(promptText, displayLabel) => {
-                          void handleQuickPrompt(promptText, displayLabel);
-                        }}
-                        onOpenInteractiveFlashcards={() =>
-                          openFlashcardsFromText(activeConv?.title || 'Flashcards', msg.content)
-                        }
-                        onOpenInteractiveQuiz={() =>
-                          openQuizFromText(activeConv?.title || 'Practice Quiz', msg.content)
-                        }
-                        onOpenInCanvas={(payload, block) => handleOpenInCanvas(payload, msg.id, block)}
-                      />
-
-                      {msg.citations && msg.citations.length > 0 && (
-                        <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
-                            Sources:
-                          </span>
-                          {msg.citations.map((c) => (
-                            <a
-                              key={c.url}
-                              href={c.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              style={{
-                                backgroundColor: 'var(--m3-surface-container)',
-                                borderColor: 'var(--m3-outline)',
-                              }}
-                              className="px-2.5 py-1 rounded-full border text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 hover:opacity-85"
-                            >
-                              <span className="truncate max-w-[160px]">{c.title}</span>
-                              <ExternalLink className="w-3 h-3 shrink-0" />
-                            </a>
-                          ))}
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="flex flex-wrap justify-end gap-2 max-w-[85%]">
+                          {msg.attachments.map((att) =>
+                            att.kind === 'image' && att.previewUrl ? (
+                              <img
+                                key={att.id}
+                                src={att.previewUrl}
+                                alt={att.name}
+                                className="w-28 h-28 object-cover rounded-2xl border border-[var(--m3-outline)] shadow-xs"
+                              />
+                            ) : (
+                              <div
+                                key={att.id}
+                                className="px-3 py-1.5 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container-high)] text-xs text-[var(--hub-ink)] inline-flex items-center gap-2"
+                              >
+                                <FileText className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate max-w-[160px]">{att.name}</span>
+                                {isTabularAttachment(att) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAnalyzeDatasetAttachment(att)}
+                                    className="px-2 py-0.5 rounded-full bg-[var(--m3-primary)] text-white text-[10px] font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <FileSpreadsheet className="w-3 h-3" />
+                                    <span>Analyze</span>
+                                  </button>
+                                )}
+                              </div>
+                            )
+                          )}
                         </div>
                       )}
-                    </article>
 
-                    {/* Clean Compact Response Action Bar */}
-                    {!msg.isStreaming && (
-                      <div className="chat-reply-actions flex flex-wrap items-center gap-1 pt-0.5">
-                        {(isStudyResponse || msg.content.length > 260) && (
-                          <button
-                            type="button"
-                            onClick={() =>
+                      {isEditingThis ? (
+                        <div className="w-full max-w-[92%] hub-glass-card p-3 space-y-2">
+                          <textarea
+                            rows={3}
+                            value={editingMsgText}
+                            onChange={(e) => setEditingMsgText(e.target.value)}
+                            className="w-full p-2.5 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
+                          />
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMsgId(null);
+                                setEditingMsgText('');
+                              }}
+                              className="min-h-[34px] px-3 rounded-full text-xs font-medium text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!editingMsgText.trim() || isRunning}
+                              onClick={() => {
+                                const nextText = editingMsgText.trim();
+                                setEditingMsgId(null);
+                                setEditingMsgText('');
+                                void editAndRerunUserMessage(msg.id, nextText);
+                              }}
+                              className="hub-btn-primary !min-h-[34px] !px-4 !text-xs"
+                            >
+                              Save &amp; Rerun
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div
+                            style={{ background: 'var(--hub-button-gradient)', color: '#FFFFFF' }}
+                            className="max-w-[86%] rounded-[22px] rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed shadow-sm"
+                          >
+                            {msg.displayContent ?? msg.content}
+                          </div>
+                          {!isRunning && (
+                            <button
+                              type="button"
+                              data-testid={`edit-user-msg-${msg.id}`}
+                              onClick={() => {
+                                setEditingMsgId(msg.id);
+                                setEditingMsgText(msg.displayContent ?? msg.content);
+                              }}
+                              className="min-h-[28px] px-2 rounded-full text-[11px] font-medium text-[var(--hub-muted)] hover:text-[var(--hub-ink)] inline-flex items-center gap-1 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </motion.div>
+                  );
+                }
+
+                const isStudyResponse = (msg.chatMode ?? activeChatMode) === 'study';
+                const msgModel = getModelById(msg.modelId ?? activeModel.id, dynamicModels);
+                const msgModelShort = getShortModelName(msgModel);
+                const savedNoteId = savedByMessageId.get(msg.id);
+                const isLatestCompleted = msgIdx === lastAssistantIdx;
+
+                return (
+                  <motion.div
+                    key={msg.id}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={M3_EMPHASIZED_EASE}
+                    className="chat-reply max-w-3xl mx-auto min-w-0 space-y-2.5"
+                  >
+                    <div className="chat-reply-byline flex items-center justify-between gap-2 text-xs text-[var(--hub-muted)]">
+                      <div className="flex items-center gap-1.5 min-w-0 truncate">
+                        <Sparkles
+                          style={{ color: 'var(--m3-primary)' }}
+                          className="chat-reply-mark w-3.5 h-3.5 shrink-0"
+                        />
+                        <span className="font-semibold text-[var(--hub-ink)] truncate">
+                          {activeAgent.name}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate">{msgModelShort}</span>
+                      </div>
+
+                      {isStudyResponse && msg.content.trim() && !msg.isStreaming && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReaderState({
+                              title: activeConv?.title || 'Study Notes',
+                              content: msg.content,
+                              modelLabel: msgModelShort,
+                              citations: msg.citations,
+                            })
+                          }
+                          className="text-xs font-medium text-[var(--hub-muted)] hover:text-[var(--hub-ink)] inline-flex items-center gap-1 shrink-0"
+                        >
+                          <Maximize2 className="w-3.5 h-3.5" />
+                          <span>Focus Read</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <ThinkingBlock
+                      reasoning={msg.reasoning ?? ''}
+                      isStreaming={msg.isStreaming}
+                      isStillThinking={Boolean(
+                        msg.isStreaming &&
+                          !msg.content &&
+                          (!msg.toolCalls || msg.toolCalls.length === 0)
+                      )}
+                      durationMs={msg.thinkingDurationMs}
+                    />
+
+                    {msg.toolCalls && msg.toolCalls.length > 0 && (
+                      <div className="space-y-1">
+                        {msg.toolCalls.map((tc) => (
+                          <ToolCallCard key={tc.id} record={tc} />
+                        ))}
+                      </div>
+                    )}
+
+                    {msg.codingPlan && (
+                      <CodingPlanCard
+                        plan={msg.codingPlan}
+                        messageId={msg.id}
+                        dynamicModels={dynamicModels}
+                        isRunning={isRunning}
+                        onApprovePlan={(id) => void approveCodingPlan(id)}
+                        onRevisePlan={(id, feedback) => void reviseCodingPlan(id, feedback)}
+                        onResumePlan={(id, mode) => void approveCodingPlan(id, mode)}
+                        onStopRun={stopRun}
+                        onUpdateRequirements={(id, reqs, extra) =>
+                          void updateCodingPlanRequirements(id, reqs, extra)
+                        }
+                        onToggleAutoRun={toggleCodeAutoRun}
+                        onOpenWorkspace={() => {
+                          setCanvasOpen(false);
+                          setCodeWorkspaceOpen(true);
+                        }}
+                      />
+                    )}
+
+                    {msg.content && (
+                      <div className="space-y-3">
+                        <article
+                          data-testid="assistant-response-card"
+                          onClick={(e) => {
+                            const target = e.target as HTMLElement;
+                            if (target.closest('button, a, pre, code, table, summary, details, svg'))
+                              return;
+                            if (isStudyResponse && !msg.isStreaming && msg.content.trim()) {
                               setReaderState({
                                 title: activeConv?.title || 'Study Notes',
                                 content: msg.content,
                                 modelLabel: msgModelShort,
                                 citations: msg.citations,
-                              })
+                              });
                             }
-                            data-testid="open-study-reader-btn"
+                          }}
+                          className={`chat-reply-content min-w-0 ${isStudyResponse && !msg.isStreaming ? 'cursor-pointer' : ''}`}
+                        >
+                          <MarkdownRenderer
+                            content={msg.content}
+                            isStreaming={msg.isStreaming}
+                            a2uiEnabled={resolvedA2uiMode !== 'off'}
+                            a2uiWidgetState={msg.a2uiWidgetState}
+                            onUpdateA2uiWidgetState={(patch) => updateMessageA2uiState(msg.id, patch)}
+                            onToggleA2ui={() =>
+                              updateSettings({ a2uiMode: 'smart', a2uiEnabled: true })
+                            }
+                            onA2UIAction={(promptText, displayLabel) => {
+                              void handleQuickPrompt(promptText, displayLabel);
+                            }}
+                            onOpenInteractiveFlashcards={() =>
+                              openFlashcardsFromText(activeConv?.title || 'Flashcards', msg.content)
+                            }
+                            onOpenInteractiveQuiz={() =>
+                              openQuizFromText(activeConv?.title || 'Practice Quiz', msg.content)
+                            }
+                            onOpenInCanvas={(payload, block) =>
+                              handleOpenInCanvas(payload, msg.id, block)
+                            }
+                          />
+
+                          {msg.citations && msg.citations.length > 0 && (
+                            <div className="mt-4 pt-3 border-t border-[var(--m3-outline)]/65 flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] font-semibold text-[var(--hub-muted)] mr-1">
+                                Sources:
+                              </span>
+                              {msg.citations.map((c) => (
+                                <a
+                                  key={c.url}
+                                  href={c.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="px-2.5 py-1 rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] text-[11px] font-medium text-[var(--hub-ink)] inline-flex items-center gap-1 hover:opacity-85"
+                                >
+                                  <span className="truncate max-w-[160px]">{c.title}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </article>
+
+                        {/* Clean Reply Action Bar + Overflow Menu */}
+                        {!msg.isStreaming && (
+                          <div className="chat-reply-actions flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyMessage(msg.id, msg.content)}
+                                aria-label="Copy response"
+                                className="min-h-[34px] px-2.5 rounded-full text-xs text-[var(--hub-muted)] hover:text-[var(--hub-ink)] inline-flex items-center gap-1 transition-colors"
+                              >
+                                {copiedMsgId === msg.id ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                                <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                              </button>
+
+                              {(isStudyResponse || msg.content.length > 260) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReaderState({
+                                      title: activeConv?.title || 'Study Notes',
+                                      content: msg.content,
+                                      modelLabel: msgModelShort,
+                                      citations: msg.citations,
+                                    })
+                                  }
+                                  data-testid="open-study-reader-btn"
+                                  style={
+                                    isStudyResponse
+                                      ? {
+                                          backgroundColor: 'var(--hub-secondary-container)',
+                                          color: 'var(--hub-on-secondary-container)',
+                                        }
+                                      : undefined
+                                  }
+                                  className={`min-h-[34px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                                    isStudyResponse
+                                      ? ''
+                                      : 'text-[var(--hub-muted)] hover:text-[var(--hub-ink)]'
+                                  }`}
+                                >
+                                  <BookOpen className="w-3.5 h-3.5" />
+                                  <span>Study Reader</span>
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="relative flex items-center gap-1">
+                              {regenPickerMsgId === msg.id && (
+                                <div
+                                  className="absolute right-10 bottom-full mb-1.5 z-30 w-56 rounded-2xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container-high)]/95 backdrop-blur-xl p-1.5 shadow-xl space-y-0.5"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRegenPickerMsgId(null);
+                                      void regenerateAssistantMessage(msg.id);
+                                    }}
+                                    className="w-full min-h-[36px] px-2.5 rounded-xl text-left text-xs font-semibold text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)]"
+                                  >
+                                    Retry with {activeModelShort}
+                                  </button>
+                                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--hub-muted)]">
+                                    Or switch model
+                                  </div>
+                                  {allCatalogModels.slice(0, 6).map((m) => (
+                                    <button
+                                      key={m.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setRegenPickerMsgId(null);
+                                        void regenerateAssistantMessage(msg.id, m.id);
+                                      }}
+                                      className="w-full min-h-[34px] px-2.5 rounded-xl text-left text-xs text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] truncate"
+                                    >
+                                      {getShortModelName(m)}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
+                              <OverflowMenu
+                                label="More response actions"
+                                placement="top"
+                                triggerClassName="min-h-[34px] min-w-[34px] rounded-full flex items-center justify-center text-[var(--hub-muted)] hover:text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container-high)] transition-colors"
+                              >
+                                {(close) => (
+                                  <div className="space-y-0.5 text-xs">
+                                    {isStudyResponse && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          data-testid="open-flashcards-btn"
+                                          onClick={() => {
+                                            close();
+                                            openFlashcardsFromText(
+                                              activeConv?.title || 'Flashcards',
+                                              msg.content
+                                            );
+                                          }}
+                                          className="w-full min-h-[38px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2"
+                                        >
+                                          <Layers className="w-3.5 h-3.5 text-[var(--hub-muted)]" />
+                                          <span>Flashcards</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          data-testid="open-quiz-btn"
+                                          onClick={() => {
+                                            close();
+                                            openQuizFromText(
+                                              activeConv?.title || 'Practice Quiz',
+                                              msg.content
+                                            );
+                                          }}
+                                          className="w-full min-h-[38px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2"
+                                        >
+                                          <HelpCircle className="w-3.5 h-3.5 text-[var(--hub-muted)]" />
+                                          <span>Quiz Me</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          data-testid="save-study-note-btn"
+                                          onClick={() => {
+                                            close();
+                                            triggerHaptic(settings.hapticsEnabled, 'light');
+                                            if (savedNoteId) {
+                                              removeSavedStudyNote(savedNoteId);
+                                            } else {
+                                              saveStudyNote({
+                                                title: activeConv?.title || 'Study Note',
+                                                content: msg.content,
+                                                modelLabel: msgModelShort,
+                                                messageId: msg.id,
+                                              });
+                                            }
+                                          }}
+                                          className="w-full min-h-[38px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2"
+                                        >
+                                          {savedNoteId ? (
+                                            <BookmarkCheck className="w-3.5 h-3.5 text-[var(--m3-primary)]" />
+                                          ) : (
+                                            <Bookmark className="w-3.5 h-3.5 text-[var(--hub-muted)]" />
+                                          )}
+                                          <span>{savedNoteId ? 'Saved in Vault' : 'Save to Vault'}</span>
+                                        </button>
+                                        <div className="my-1 border-t border-[var(--m3-outline)]/65" />
+                                      </>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      data-testid="verify-msg-btn"
+                                      disabled={isRunning || verifyingMsgId === msg.id}
+                                      onClick={() => {
+                                        close();
+                                        setVerifyingMsgId(msg.id);
+                                        void verifyAssistantMessage(msg.id).finally(() =>
+                                          setVerifyingMsgId(null)
+                                        );
+                                      }}
+                                      className="w-full min-h-[38px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2 disabled:opacity-50"
+                                    >
+                                      <ShieldCheck className="w-3.5 h-3.5 text-[var(--hub-muted)]" />
+                                      <span>
+                                        {verifyingMsgId === msg.id
+                                          ? 'Verifying…'
+                                          : 'Verify with 2nd Model'}
+                                      </span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      data-testid="regen-msg-btn"
+                                      disabled={isRunning}
+                                      onClick={() => {
+                                        close();
+                                        setRegenPickerMsgId((curr) =>
+                                          curr === msg.id ? null : msg.id
+                                        );
+                                      }}
+                                      className="w-full min-h-[38px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2 disabled:opacity-50"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5 text-[var(--hub-muted)]" />
+                                      <span>Regenerate</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      data-testid="fork-msg-btn"
+                                      disabled={isRunning}
+                                      onClick={() => {
+                                        close();
+                                        void forkConversationFromMessage(msg.id);
+                                      }}
+                                      className="w-full min-h-[38px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2 disabled:opacity-50"
+                                    >
+                                      <GitFork className="w-3.5 h-3.5 text-[var(--hub-muted)]" />
+                                      <span>Fork Branch</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        close();
+                                        handleSpeakMessage(msg.id, msg.content);
+                                      }}
+                                      className="w-full min-h-[38px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2"
+                                    >
+                                      {speakingMsgId === msg.id ? (
+                                        <VolumeX className="w-3.5 h-3.5 text-rose-500" />
+                                      ) : (
+                                        <Volume2 className="w-3.5 h-3.5 text-[var(--hub-muted)]" />
+                                      )}
+                                      <span>
+                                        {speakingMsgId === msg.id ? 'Stop Reading' : 'Read Aloud'}
+                                      </span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        close();
+                                        void handleShareMessage(msg.content);
+                                      }}
+                                      className="w-full min-h-[38px] px-3 rounded-xl text-left font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2"
+                                    >
+                                      <Share2 className="w-3.5 h-3.5 text-[var(--hub-muted)]" />
+                                      <span>Share</span>
+                                    </button>
+
+                                    {['professional', 'coding'].includes(
+                                      msg.chatMode ?? activeChatMode
+                                    ) && (
+                                      <>
+                                        <div className="my-1 border-t border-[var(--m3-outline)]/65" />
+                                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--hub-muted)]">
+                                          Export Document
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-1 px-1 pb-1">
+                                          {(
+                                            [
+                                              { fmt: 'pdf', label: 'PDF', Icon: FileText },
+                                              { fmt: 'docx', label: 'DOCX', Icon: FileText },
+                                              { fmt: 'xlsx', label: 'XLSX', Icon: FileSpreadsheet },
+                                              { fmt: 'pptx', label: 'PPTX', Icon: Presentation },
+                                            ] as const
+                                          ).map(({ fmt, label, Icon }) => {
+                                            const busy = exportingKey === `${msg.id}:${fmt}`;
+                                            return (
+                                              <button
+                                                key={fmt}
+                                                type="button"
+                                                disabled={busy}
+                                                data-testid={`export-msg-${fmt}`}
+                                                onClick={() => {
+                                                  close();
+                                                  void handleQuickExportPro(
+                                                    msg.id,
+                                                    msg.content,
+                                                    fmt
+                                                  );
+                                                }}
+                                                className="min-h-[34px] px-2 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-[11px] font-semibold text-[var(--hub-ink)] inline-flex items-center justify-center gap-1 hover:opacity-85 disabled:opacity-50"
+                                              >
+                                                <Icon className="w-3 h-3" />
+                                                <span>{busy ? '…' : label}</span>
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                              </OverflowMenu>
+                            </div>
+                          </div>
+                        )}
+
+                        {msg.verification && (
+                          <div
+                            data-testid="msg-verification-card"
+                            className={`rounded-2xl border px-3.5 py-2.5 text-xs space-y-1 ${
+                              msg.verification.verdict === 'verified'
+                                ? 'border-emerald-300/70 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                                : msg.verification.verdict === 'issues'
+                                  ? 'border-rose-300/70 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200'
+                                  : 'border-amber-300/70 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 font-semibold">
+                              <span className="inline-flex items-center gap-1.5 uppercase tracking-wide text-[11px]">
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                <span>
+                                  {msg.verification.verdict === 'verified'
+                                    ? 'Verified'
+                                    : msg.verification.verdict === 'issues'
+                                      ? 'Issues Flagged'
+                                      : 'Caution / Review'}
+                                </span>
+                              </span>
+                              <span className="text-[11px] opacity-80 font-normal">
+                                Reviewed by{' '}
+                                {getShortModelName(
+                                  getModelById(msg.verification.modelId, dynamicModels)
+                                )}
+                              </span>
+                            </div>
+                            <p className="leading-relaxed whitespace-pre-wrap">
+                              {msg.verification.summary}
+                            </p>
+                          </div>
+                        )}
+
+                        {isStudyResponse && isLatestCompleted && !isRunning && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            {[
+                              {
+                                label: 'Explain simpler',
+                                prompt: buildQuickStudyActionPrompt('simplify', msg.content),
+                                display: 'Explain this much more simply',
+                              },
+                              {
+                                label: 'Real-world analogy',
+                                prompt: buildQuickStudyActionPrompt('analogy', msg.content),
+                                display: 'Give me vivid real-world analogies for this',
+                              },
+                              {
+                                label: 'Quiz me on this',
+                                prompt: buildQuizGenerationPrompt(msg.content),
+                                display: 'Create a 4-question practice quiz from these notes',
+                              },
+                              {
+                                label: 'Cheat sheet',
+                                prompt: buildQuickStudyActionPrompt('takeaways', msg.content),
+                                display: 'Turn this into a quick revision cheat sheet',
+                              },
+                            ].map((pill) => (
+                              <button
+                                key={pill.label}
+                                type="button"
+                                onClick={() => void handleQuickPrompt(pill.prompt, pill.display)}
+                                className="min-h-[32px] px-3 rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] text-xs font-medium text-[var(--hub-ink)] hover:border-[var(--m3-primary)]/60 transition-colors"
+                              >
+                                {pill.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {msg.runTrace && (
+                      <InlineRunTraceBar
+                        trace={msg.runTrace}
+                        dynamicModels={dynamicModels}
+                        onOpenFullWaterfall={() =>
+                          setTraceSheetState({
+                            trace: msg.runTrace!,
+                            messageId: msg.id,
+                            title: activeConv?.title || msgModelShort,
+                          })
+                        }
+                      />
+                    )}
+
+                    {msg.error && (
+                      <div
+                        role="alert"
+                        className="rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm text-rose-800 dark:text-rose-200 flex flex-wrap items-start justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span className="break-words">{msg.error}</span>
+                        </div>
+                        {msg.error.toLowerCase().includes('api key') && (
+                          <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="shrink-0 text-xs font-semibold underline"
+                          >
+                            Open Settings
+                          </button>
+                        )}
+                        {!msg.content &&
+                          !isRunning &&
+                          !msg.error.toLowerCase().includes('api key') && (
+                            <button
+                              type="button"
+                              onClick={() => void regenerateAssistantMessage(msg.id)}
+                              className="shrink-0 text-xs font-semibold underline"
+                            >
+                              Try again
+                            </button>
+                          )}
+                      </div>
+                    )}
+                  </motion.div>
+                );
+              })}
+
+              {/* Animated Typing Indicator while awaiting stream/tool response */}
+              {showTypingIndicator && (
+                <div className="max-w-3xl mx-auto">
+                  <TypingIndicator
+                    label={activeChatMode === 'coding' ? 'Working' : 'Thinking'}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Interactive Write-Action Confirmation Gate */}
+            <AnimatePresence>
+              {pendingApproval && (
+                <WriteApprovalBanner
+                  key={pendingApproval.toolCallId}
+                  approval={pendingApproval}
+                  onDecision={(resolution) => {
+                    triggerHaptic(
+                      settings.hapticsEnabled,
+                      resolution.decision === 'deny' ? 'warning' : 'success'
+                    );
+                    resolvePendingApproval(resolution);
+                  }}
+                />
+              )}
+            </AnimatePresence>
+
+            {speechNotice && (
+              <div className="px-4 pb-1 text-center text-xs text-[var(--hub-muted)]">
+                {speechNotice}
+              </div>
+            )}
+
+            {/* Inline Editable Plan-Then-Execute Card */}
+            {pendingPlanDraft && (
+              <div className="px-3 sm:px-6 pb-2">
+                <div
+                  data-testid="execution-plan-card"
+                  style={{ borderColor: 'var(--m3-primary)' }}
+                  className="max-w-3xl mx-auto hub-glass-card p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--hub-ink)]">
+                      <ListChecks className="w-4 h-4 text-[var(--m3-primary)]" />
+                      <span>Execution Plan — Review &amp; Edit Before Running</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingPlanDraft((curr) =>
+                          curr
+                            ? {
+                                ...curr,
+                                steps: [
+                                  ...curr.steps,
+                                  {
+                                    id: `plan_${Date.now()}`,
+                                    title: 'Additional step',
+                                    done: false,
+                                  },
+                                ],
+                              }
+                            : null
+                        );
+                      }}
+                      className="text-xs font-semibold text-[var(--m3-primary)] hover:underline inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" /> Add step
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {pendingPlanDraft.steps.map((step, sIdx) => (
+                      <div key={step.id} className="flex items-center gap-2">
+                        <span className="text-[11px] font-mono text-[var(--hub-muted)] w-5 shrink-0">
+                          {sIdx + 1}.
+                        </span>
+                        <input
+                          type="text"
+                          value={step.title}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPendingPlanDraft((curr) =>
+                              curr
+                                ? {
+                                    ...curr,
+                                    steps: curr.steps.map((st, idx) =>
+                                      idx === sIdx ? { ...st, title: val } : st
+                                    ),
+                                  }
+                                : null
+                            );
+                          }}
+                          className="flex-1 min-h-[36px] px-2.5 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-xs text-[var(--hub-ink)]"
+                        />
+                        {pendingPlanDraft.steps.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingPlanDraft((curr) =>
+                                curr
+                                  ? {
+                                      ...curr,
+                                      steps: curr.steps.filter((_, idx) => idx !== sIdx),
+                                    }
+                                  : null
+                              )
+                            }
+                            aria-label="Remove plan step"
+                            className="text-[var(--hub-muted)] hover:text-rose-500 p-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInput(pendingPlanDraft.prompt);
+                        setAttachments(pendingPlanDraft.attachments);
+                        setPendingPlanDraft(null);
+                      }}
+                      className="min-h-[36px] px-3 rounded-full text-xs font-medium text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const draft = pendingPlanDraft;
+                        setPendingPlanDraft(null);
+                        void sendMessage(draft.prompt, { attachments: draft.attachments });
+                      }}
+                      className="workspace-secondary !min-h-[36px]"
+                    >
+                      Run Direct
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="approve-plan-execute-btn"
+                      onClick={() => {
+                        const draft = pendingPlanDraft;
+                        setPendingPlanDraft(null);
+                        void sendMessage(buildPlanGuidedPrompt(draft.prompt, draft.steps), {
+                          attachments: draft.attachments,
+                          displayText: draft.prompt,
+                        });
+                      }}
+                      className="hub-btn-primary !min-h-[36px] !px-4 !text-xs"
+                    >
+                      Approve &amp; Execute
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Minimal Composer + Suggested Prompt Chips */}
+            <form
+              onSubmit={handleSend}
+              className="chat-composer-shell shrink-0 px-3 sm:px-6 pt-1 pb-2.5 space-y-2"
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*,.txt,.md,.markdown,.csv,.tsv,.xlsx,.xls,.json,.yaml,.yml,.pdf,.py,.js,.ts,.tsx,.jsx,.html,.css,.sql,.log"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    void handleFilesSelected(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
+
+              {/* Suggested-Prompt Chips above empty composer */}
+              {(!activeConv || activeConv.messages.length === 0) && !isRunning && (
+                <div
+                  data-testid="suggested-prompts-bar"
+                  className="max-w-3xl mx-auto flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+                >
+                  {activeModeMeta.suggestedPrompts.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => void handleQuickPrompt(item.prompt)}
+                      className="min-h-[36px] px-3.5 rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface-container)]/90 text-xs font-medium text-[var(--hub-ink)] hover:border-[var(--m3-primary)]/60 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="chat-composer-width max-w-3xl mx-auto relative">
+                {/* Upward '+' Action Menu (Attachments, Knowledge Source, Macros, MCP @ / /) */}
+                <AnimatePresence>
+                  {plusMenuOpen && (
+                    <motion.div
+                      ref={plusMenuRef}
+                      variants={popoverVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      role="menu"
+                      aria-label="Attachments and composer tools"
+                      data-testid="composer-plus-menu"
+                      className="absolute left-0 bottom-full mb-2 w-72 max-w-[calc(100vw-24px)] rounded-[22px] border border-[var(--m3-outline)] bg-[var(--m3-surface-container-high)]/95 backdrop-blur-xl p-1.5 shadow-xl z-30 space-y-1"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setPlusMenuOpen(false);
+                          fileInputRef.current?.click();
+                        }}
+                        className="w-full min-h-[42px] px-3 rounded-xl text-left text-xs font-semibold text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                      >
+                        <Upload className="w-4 h-4 text-[var(--m3-primary)]" />
+                        <span>Attach image or file</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="macros-picker-btn"
+                        onClick={() => {
+                          setPlusMenuOpen(false);
+                          setMacrosSheetOpen(true);
+                        }}
+                        className="w-full min-h-[42px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                      >
+                        <BookMarked className="w-4 h-4 text-[var(--hub-muted)]" />
+                        <span>Saved Prompt Macros</span>
+                      </button>
+
+                      {availableResources.length > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="mcp-resource-picker-btn"
+                          onClick={() => {
+                            setPlusMenuOpen(false);
+                            setMcpPickerQuery('');
+                            setMcpPickerMode('resource');
+                          }}
+                          className="w-full min-h-[42px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                        >
+                          <AtSign className="w-4 h-4 text-[var(--hub-muted)]" />
+                          <span>Attach MCP Resource (@)</span>
+                        </button>
+                      )}
+
+                      {availablePrompts.length > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="mcp-prompt-picker-btn"
+                          onClick={() => {
+                            setPlusMenuOpen(false);
+                            setMcpPickerQuery('');
+                            setMcpPickerMode('prompt');
+                          }}
+                          className="w-full min-h-[42px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                        >
+                          <Terminal className="w-4 h-4 text-[var(--hub-muted)]" />
+                          <span>Insert MCP Prompt (/)</span>
+                        </button>
+                      )}
+
+                      <div className="my-1 border-t border-[var(--m3-outline)]/65" />
+
+                      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--hub-muted)]">
+                        Answer Knowledge Source
+                      </div>
+                      {KNOWLEDGE_SOURCE_OPTIONS.map(({ id, label, hint, Icon }) => {
+                        const selected = activeKnowledgeSource === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            data-testid={`source-chip-${id}`}
+                            onClick={() => {
+                              triggerHaptic(settings.hapticsEnabled, 'light');
+                              setKnowledgeSource(id);
+                              setPlusMenuOpen(false);
+                            }}
                             style={
-                              isStudyResponse
+                              selected
                                 ? {
                                     backgroundColor: 'var(--m3-primary-container)',
                                     color: 'var(--m3-on-primary-container)',
                                   }
                                 : undefined
                             }
-                            className={`min-h-[34px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                              isStudyResponse
-                                ? ''
-                                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-800'
-                            }`}
+                            className="w-full min-h-[40px] px-3 py-1.5 rounded-xl text-left flex items-center justify-between gap-2 text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] transition-colors"
                           >
-                            <BookOpen className="w-3.5 h-3.5" />
-                            <span>Study Reader</span>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Icon className="w-3.5 h-3.5 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold truncate">{label}</div>
+                                <div className="text-[10px] opacity-75 truncate">{hint}</div>
+                              </div>
+                            </div>
+                            {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
                           </button>
-                        )}
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
+                {/* Upward MCP Resource (@) & Prompt (/) Picker Popover */}
+                <AnimatePresence>
+                  {mcpPickerMode && (
+                    <motion.div
+                      variants={popoverVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      data-testid={`mcp-${mcpPickerMode}-popover`}
+                      className="absolute left-0 bottom-full mb-2 w-80 max-w-[calc(100vw-24px)] max-h-64 overflow-y-auto rounded-[22px] border border-[var(--m3-outline)] bg-[var(--m3-surface-container-high)]/95 backdrop-blur-xl p-1.5 shadow-xl z-30"
+                    >
+                      <div className="flex items-center justify-between px-3 py-1.5">
+                        <span className="text-[11px] font-semibold text-[var(--hub-muted)]">
+                          {mcpPickerMode === 'resource'
+                            ? 'Attach MCP Resource (@)'
+                            : 'Insert MCP Prompt (/)'}
+                        </span>
                         <button
                           type="button"
-                          onClick={() => void handleCopyMessage(msg.id, msg.content)}
-                          aria-label="Copy response"
-                          className="min-h-[34px] px-2.5 rounded-full text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 transition-colors"
+                          onClick={() => setMcpPickerMode(null)}
+                          aria-label="Close MCP picker"
+                          className="text-[var(--hub-muted)] hover:text-[var(--hub-ink)]"
                         >
-                          {copiedMsgId === msg.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                          <X className="w-3.5 h-3.5" />
                         </button>
+                      </div>
 
-                        <ChatActionGroup placement="reply" label="More response actions">
-                          {isStudyResponse && (
-                            <>
-                              <button
-                                type="button"
-                                data-testid="open-flashcards-btn"
-                                onClick={() =>
-                                  openFlashcardsFromText(
-                                    activeConv?.title || 'Flashcards',
-                                    msg.content
-                                  )
-                                }
-                                className="min-h-[34px] px-2.5 rounded-full text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-800 inline-flex items-center gap-1 transition-colors"
-                              >
-                                <Layers className="w-3.5 h-3.5" />
-                                <span>Flashcards</span>
-                              </button>
+                      {mcpBusy && (
+                        <div className="px-3 py-2 text-xs text-[var(--m3-primary)] inline-flex items-center gap-1.5">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Fetching from MCP server...</span>
+                        </div>
+                      )}
 
-                              <button
-                                type="button"
-                                data-testid="open-quiz-btn"
-                                onClick={() =>
-                                  openQuizFromText(activeConv?.title || 'Practice Quiz', msg.content)
-                                }
-                                className="min-h-[34px] px-2.5 rounded-full text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-800 inline-flex items-center gap-1 transition-colors"
-                              >
-                                <HelpCircle className="w-3.5 h-3.5" />
-                                <span>Quiz Me</span>
-                              </button>
+                      {mcpPickerMode === 'resource' ? (
+                        filteredMcpResources.length === 0 ? (
+                          <div className="px-3 py-2 text-xs text-[var(--hub-muted)]">
+                            No matching MCP resources found.
+                          </div>
+                        ) : (
+                          filteredMcpResources.map(({ server, resource }) => (
+                            <button
+                              key={`${server.id}:${resource.uri}`}
+                              type="button"
+                              onClick={() => void handleSelectMcpResource(server, resource)}
+                              className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left hover:bg-[var(--m3-surface-container)] transition-colors"
+                            >
+                              <div className="text-xs font-semibold text-[var(--hub-ink)] truncate">
+                                @{resource.name}
+                              </div>
+                              <div className="text-[11px] text-[var(--hub-muted)] font-mono truncate">
+                                {server.name} · {resource.uri}
+                              </div>
+                            </button>
+                          ))
+                        )
+                      ) : filteredMcpPrompts.length === 0 ? (
+                        <div className="px-3 py-2 text-xs text-[var(--hub-muted)]">
+                          No matching MCP prompts found.
+                        </div>
+                      ) : (
+                        filteredMcpPrompts.map(({ server, prompt }) => (
+                          <button
+                            key={`${server.id}:${prompt.name}`}
+                            type="button"
+                            onClick={() => void handleSelectMcpPrompt(server, prompt)}
+                            className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left hover:bg-[var(--m3-surface-container)] transition-colors"
+                          >
+                            <div className="text-xs font-semibold text-[var(--hub-ink)] truncate">
+                              /{prompt.name}
+                            </div>
+                            <div className="text-[11px] text-[var(--hub-muted)] truncate">
+                              {server.name}
+                              {prompt.description ? ` · ${prompt.description}` : ''}
+                            </div>
+                          </button>
+                        ))
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
-                              <button
-                                type="button"
-                                data-testid="save-study-note-btn"
-                                onClick={() => {
-                                  triggerHaptic(settings.hapticsEnabled, 'light');
-                                  if (savedNoteId) {
-                                    removeSavedStudyNote(savedNoteId);
-                                  } else {
-                                    saveStudyNote({
-                                      title: activeConv?.title || 'Study Note',
-                                      content: msg.content,
-                                      modelLabel: msgModelShort,
-                                      messageId: msg.id,
-                                    });
-                                  }
-                                }}
-                                className="min-h-[34px] px-2.5 rounded-full text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-800 inline-flex items-center gap-1 transition-colors"
-                              >
-                                {savedNoteId ? (
-                                  <BookmarkCheck
-                                    style={{ color: 'var(--m3-primary)' }}
-                                    className="w-3.5 h-3.5"
-                                  />
-                                ) : (
-                                  <Bookmark className="w-3.5 h-3.5" />
-                                )}
-                                <span>{savedNoteId ? 'Saved' : 'Save'}</span>
-                              </button>
-                            </>
+                <div className="chat-composer border px-3.5 pt-2.5 pb-2 space-y-1.5">
+                  {uploadError && (
+                    <div className="text-xs text-rose-600 dark:text-rose-400 px-1">
+                      {uploadError}
+                    </div>
+                  )}
+
+                  {attachments.length > 0 && (
+                    <div className="flex flex-wrap gap-2 px-1">
+                      {attachments.map((att) => (
+                        <div
+                          key={att.id}
+                          className="relative flex items-center gap-2 rounded-2xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] pl-2 pr-1.5 py-1.5 text-xs text-[var(--hub-ink)]"
+                        >
+                          {att.kind === 'image' && att.previewUrl ? (
+                            <img
+                              src={att.previewUrl}
+                              alt={att.name}
+                              className="w-8 h-8 rounded-lg object-cover shrink-0"
+                            />
+                          ) : (
+                            <FileText className="w-4 h-4 text-[var(--hub-muted)] shrink-0" />
                           )}
-
-                          <button
-                            type="button"
-                            onClick={() => handleSpeakMessage(msg.id, msg.content)}
-                            aria-label={speakingMsgId === msg.id ? 'Stop reading aloud' : 'Read aloud'}
-                            className="min-h-[34px] px-2.5 rounded-full text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 transition-colors"
-                          >
-                            {speakingMsgId === msg.id ? (
-                              <VolumeX className="w-3.5 h-3.5 text-rose-500" />
-                            ) : (
-                              <Volume2 className="w-3.5 h-3.5" />
-                            )}
-                            <span>{speakingMsgId === msg.id ? 'Stop' : 'Listen'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => void handleShareMessage(msg.content)}
-                            aria-label="Share response"
-                            className="min-h-[34px] px-2.5 rounded-full text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 transition-colors"
-                          >
-                            <Share2 className="w-3.5 h-3.5" />
-                            <span>Share</span>
-                          </button>
-
-                          {/* Verify Reply with 2nd Model */}
-                          <button
-                            type="button"
-                            data-testid="verify-msg-btn"
-                            disabled={isRunning || verifyingMsgId === msg.id}
-                            onClick={() => {
-                              setVerifyingMsgId(msg.id);
-                              void verifyAssistantMessage(msg.id).finally(() => setVerifyingMsgId(null));
-                            }}
-                            aria-label="Verify response accuracy"
-                            className="min-h-[34px] px-2.5 rounded-full text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 transition-colors disabled:opacity-50"
-                          >
-                            {verifyingMsgId === msg.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                            )}
-                            <span>{verifyingMsgId === msg.id ? 'Verifying…' : 'Verify'}</span>
-                          </button>
-
-                          {/* Regenerate (or pick different model) */}
-                          <div className="relative inline-flex items-center">
+                          <div className="min-w-0 max-w-[140px]">
                             <button
                               type="button"
-                              data-testid="regen-msg-btn"
-                              disabled={isRunning}
-                              onClick={() =>
-                                setRegenPickerMsgId((curr) => (curr === msg.id ? null : msg.id))
-                              }
-                              aria-label="Regenerate response"
-                              className="min-h-[34px] px-2.5 rounded-full text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                              className="truncate font-medium underline max-w-full"
+                              onClick={() => setPreviewAttachment(att.id)}
                             >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>Regen</span>
+                              {att.name}
                             </button>
-                            {regenPickerMsgId === msg.id && (
-                              <div
-                                style={{
-                                  backgroundColor: 'var(--m3-surface-container-high)',
-                                  borderColor: 'var(--m3-outline)',
-                                }}
-                                className="absolute left-0 bottom-full mb-1.5 z-30 w-56 rounded-2xl border p-1.5 shadow-xl space-y-0.5"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRegenPickerMsgId(null);
-                                    void regenerateAssistantMessage(msg.id);
-                                  }}
-                                  className="w-full min-h-[36px] px-2.5 rounded-xl text-left text-xs font-semibold text-slate-900 dark:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
-                                >
-                                  Retry with {activeModelShort}
-                                </button>
-                                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                                  Or try another model
-                                </div>
-                                {allCatalogModels.slice(0, 6).map((m) => (
-                                  <button
-                                    key={m.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setRegenPickerMsgId(null);
-                                      void regenerateAssistantMessage(msg.id, m.id);
-                                    }}
-                                    className="w-full min-h-[34px] px-2.5 rounded-xl text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 truncate"
-                                  >
-                                    {getShortModelName(m)}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
+                            <div className="text-[10px] text-[var(--hub-muted)]">
+                              {formatFileSize(att.size)}
+                            </div>
                           </div>
-
-                          {/* Fork Conversation Branch */}
+                          {isTabularAttachment(att) && (
+                            <button
+                              type="button"
+                              onClick={() => handleAnalyzeDatasetAttachment(att)}
+                              title="Open tabular explorer in Canvas"
+                              className="min-h-[24px] px-2 rounded-full bg-[var(--m3-primary)] text-white text-[10px] font-semibold inline-flex items-center gap-1"
+                            >
+                              <FileSpreadsheet className="w-3 h-3" />
+                              <span>Analyze</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            data-testid="fork-msg-btn"
-                            disabled={isRunning}
-                            onClick={() => void forkConversationFromMessage(msg.id)}
-                            aria-label="Fork conversation from this reply"
-                            className="min-h-[34px] px-2.5 rounded-full text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                            onClick={() => handleRemoveAttachment(att.id)}
+                            aria-label={`Remove ${att.name}`}
+                            className="min-h-[26px] min-w-[26px] rounded-full flex items-center justify-center text-[var(--hub-muted)] hover:text-rose-600"
                           >
-                            <GitFork className="w-3.5 h-3.5" />
-                            <span>Fork</span>
+                            <X className="w-3.5 h-3.5" />
                           </button>
-
-                          {['professional', 'coding'].includes(msg.chatMode ?? activeChatMode) && (
-                            <div className="ml-1 flex items-center gap-1 flex-wrap">
-                              {(
-                                [
-                                  { fmt: 'pdf', label: 'PDF', Icon: FileText },
-                                  { fmt: 'docx', label: 'DOCX', Icon: FileText },
-                                  { fmt: 'xlsx', label: 'XLSX', Icon: FileSpreadsheet },
-                                  { fmt: 'pptx', label: 'PPTX', Icon: Presentation },
-                                ] as const
-                              ).map(({ fmt, label, Icon }) => {
-                                const busy = exportingKey === `${msg.id}:${fmt}`;
-                                return (
-                                  <button
-                                    key={fmt}
-                                    type="button"
-                                    disabled={busy}
-                                    data-testid={`export-msg-${fmt}`}
-                                    onClick={() => void handleQuickExportPro(msg.id, msg.content, fmt)}
-                                    aria-label={`Export response as ${label}`}
-                                    style={{
-                                      backgroundColor: 'var(--m3-surface-container)',
-                                      borderColor: 'var(--m3-outline)',
-                                    }}
-                                    className="min-h-[30px] px-2 rounded-full border text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap hover:opacity-85 disabled:opacity-50"
-                                  >
-                                    <Icon className="w-3 h-3" />
-                                    <span>{busy ? '…' : label}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </ChatActionGroup>
-                      </div>
-                    )}
-
-                    {/* Second-Model Verification Result Card */}
-                    {msg.verification && (
-                      <div
-                        data-testid="msg-verification-card"
-                        className={`rounded-2xl border px-3.5 py-2.5 text-xs space-y-1 ${
-                          msg.verification.verdict === 'verified'
-                            ? 'border-emerald-300/70 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
-                            : msg.verification.verdict === 'issues'
-                              ? 'border-rose-300/70 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200'
-                              : 'border-amber-300/70 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 font-semibold">
-                          <span className="inline-flex items-center gap-1.5 uppercase tracking-wide text-[11px]">
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            <span>
-                              {msg.verification.verdict === 'verified'
-                                ? 'Verified'
-                                : msg.verification.verdict === 'issues'
-                                  ? 'Issues Flagged'
-                                  : 'Caution / Review'}
-                            </span>
-                          </span>
-                          <span className="text-[11px] opacity-80 font-normal">
-                            Reviewed by {getShortModelName(getModelById(msg.verification.modelId, dynamicModels))}
-                          </span>
                         </div>
-                        <p className="leading-relaxed whitespace-pre-wrap">{msg.verification.summary}</p>
-                      </div>
-                    )}
-
-                    {/* One-tap Study Quick Actions on the Latest Study Reply */}
-                    {isStudyResponse && isLatestCompleted && !isRunning && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleQuickPrompt(
-                              buildQuickStudyActionPrompt('simplify', msg.content),
-                              'Explain this much more simply'
-                            )
-                          }
-                          style={{
-                            backgroundColor: 'var(--m3-surface-container)',
-                            borderColor: 'var(--m3-outline)',
-                          }}
-                          className="min-h-[32px] px-3 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 hover:opacity-85"
-                        >
-                          Explain simpler
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleQuickPrompt(
-                              buildQuickStudyActionPrompt('analogy', msg.content),
-                              'Give me vivid real-world analogies for this'
-                            )
-                          }
-                          style={{
-                            backgroundColor: 'var(--m3-surface-container)',
-                            borderColor: 'var(--m3-outline)',
-                          }}
-                          className="min-h-[32px] px-3 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 hover:opacity-85"
-                        >
-                          Real-world analogy
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleQuickPrompt(
-                              buildQuizGenerationPrompt(msg.content),
-                              'Create a 4-question practice quiz from these notes'
-                            )
-                          }
-                          style={{
-                            backgroundColor: 'var(--m3-surface-container)',
-                            borderColor: 'var(--m3-outline)',
-                          }}
-                          className="min-h-[32px] px-3 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 hover:opacity-85"
-                        >
-                          Quiz me on this
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleQuickPrompt(
-                              buildQuickStudyActionPrompt('takeaways', msg.content),
-                              'Turn this into a quick revision cheat sheet'
-                            )
-                          }
-                          style={{
-                            backgroundColor: 'var(--m3-surface-container)',
-                            borderColor: 'var(--m3-outline)',
-                          }}
-                          className="min-h-[32px] px-3 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 hover:opacity-85"
-                        >
-                          Cheat sheet
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {msg.runTrace && (
-                  <InlineRunTraceBar
-                    trace={msg.runTrace}
-                    dynamicModels={dynamicModels}
-                    onOpenFullWaterfall={() =>
-                      setTraceSheetState({
-                        trace: msg.runTrace!,
-                        messageId: msg.id,
-                        title: activeConv?.title || msgModelShort,
-                      })
-                    }
-                  />
-                )}
-
-                {msg.error && (
-                  <div role="alert" className="rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm text-rose-800 dark:text-rose-200 flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span className="break-words">{msg.error}</span>
+                      ))}
                     </div>
-                    {msg.error.toLowerCase().includes('api key') && (
+                  )}
+
+                  {selectedAttachment && (
+                    <section className="rounded-xl border border-[var(--m3-outline)] p-2 space-y-2 text-xs">
+                      <div className="flex justify-between gap-2">
+                        <strong className="truncate">{selectedAttachment.name}</strong>
+                        <button
+                          type="button"
+                          className="underline"
+                          onClick={() => setPreviewAttachment(null)}
+                        >
+                          Close preview
+                        </button>
+                      </div>
+                      {selectedAttachment.kind === 'image' && selectedAttachment.previewUrl ? (
+                        <img
+                          src={selectedAttachment.previewUrl}
+                          alt={selectedAttachment.name}
+                          className="max-h-40 object-contain"
+                        />
+                      ) : (
+                        <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words">
+                          {selectedAttachment.textContent?.slice(0, 5000) ||
+                            'No text preview available.'}
+                        </pre>
+                      )}
+                    </section>
+                  )}
+
+                  {shouldOfferProPlan(input, activeChatMode) &&
+                    !planMode &&
+                    !pendingPlanDraft && (
+                      <div className="px-1 flex items-center justify-between gap-2 text-[11px] text-[var(--hub-muted)]">
+                        <span>Multi-step Pro task detected — want to review a plan first?</span>
+                        <button
+                          type="button"
+                          onClick={() => setPlanMode(true)}
+                          className="font-semibold text-[var(--m3-primary)] hover:underline shrink-0"
+                        >
+                          Enable Plan Mode
+                        </button>
+                      </div>
+                    )}
+
+                  <textarea
+                    ref={composerRef}
+                    rows={1}
+                    value={input}
+                    onChange={(e) => handleComposerChange(e.target.value)}
+                    onPaste={(e) => {
+                      const files = Array.from(e.clipboardData?.files ?? []);
+                      if (files.length > 0) {
+                        void handleFilesSelected(files);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && mcpPickerMode) {
+                        setMcpPickerMode(null);
+                        return;
+                      }
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSend();
+                      }
+                    }}
+                    placeholder={
+                      isListening
+                        ? 'Listening...'
+                        : activeChatMode === 'study'
+                          ? 'Ask anything to study, quiz, or outline...'
+                          : activeChatMode === 'general'
+                            ? 'Ask a question or start writing…'
+                            : activeChatMode === 'coding'
+                              ? 'Describe what to inspect, build, or fix…'
+                              : `Ask ${activeAgent.name}… (@, /)`
+                    }
+                    aria-label="Chat message input"
+                    className="w-full min-h-[44px] max-h-36 px-1.5 py-1.5 leading-[22px] bg-transparent text-[15px] text-[var(--hub-ink)] placeholder:text-[var(--hub-muted)] resize-none focus:outline-none"
+                  />
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <button
+                        ref={plusButtonRef}
                         type="button"
-                        onClick={onOpenSettings}
-                        className="shrink-0 text-xs font-semibold underline"
+                        data-testid="composer-plus-btn"
+                        aria-haspopup="menu"
+                        aria-expanded={plusMenuOpen}
+                        aria-label="Attachments, knowledge source, and tools"
+                        onClick={() => setPlusMenuOpen((v) => !v)}
+                        className="min-h-[38px] min-w-[38px] rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] flex items-center justify-center shrink-0 text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container-high)] transition-colors"
                       >
-                        Open Settings
+                        <Plus className="w-4 h-4" />
                       </button>
-                    )}
-                    {!msg.content && !isRunning && !msg.error.toLowerCase().includes('api key') && (
-                      <button type="button" onClick={() => void regenerateAssistantMessage(msg.id)}
-                        className="shrink-0 text-xs font-semibold underline">
-                        Try again
-                      </button>
-                    )}
-                  </div>
-                )}
-              </motion.div>
-            );
-          })}
-        </div>
 
-        {/* Interactive Write-Action Confirmation Gate */}
-        <AnimatePresence>
-          {pendingApproval && (
-            <WriteApprovalBanner
-              key={pendingApproval.toolCallId}
-              approval={pendingApproval}
-              onDecision={(resolution) => {
-                triggerHaptic(
-                  settings.hapticsEnabled,
-                  resolution.decision === 'deny' ? 'warning' : 'success'
-                );
-                resolvePendingApproval(resolution);
-              }}
-            />
-          )}
-        </AnimatePresence>
+                      {activeKnowledgeSource !== 'auto' && (
+                        <button
+                          type="button"
+                          data-testid="source-menu-trigger"
+                          onClick={() => setPlusMenuOpen(true)}
+                          style={{
+                            backgroundColor: 'var(--m3-primary-container)',
+                            color: 'var(--m3-on-primary-container)',
+                            borderColor: 'var(--m3-primary)',
+                          }}
+                          className="min-h-[34px] px-2.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <activeSourceOption.Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{activeSourceOption.shortLabel}</span>
+                        </button>
+                      )}
+                    </div>
 
-        {speechNotice && (
-          <div className="px-4 pb-1 text-center text-xs text-slate-500 dark:text-slate-400">
-            {speechNotice}
-          </div>
-        )}
-
-        {/* Inline Editable Plan-Then-Execute Card */}
-        {pendingPlanDraft && (
-          <div className="px-3 sm:px-6 pb-2">
-            <div
-              data-testid="execution-plan-card"
-              style={{
-                backgroundColor: 'var(--m3-surface-container)',
-                borderColor: 'var(--m3-primary)',
-              }}
-              className="max-w-3xl mx-auto rounded-2xl border p-3.5 space-y-2.5 shadow-sm"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
-                  <ListChecks className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  <span>Execution Plan — Review & Edit Before Running</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingPlanDraft((curr) =>
-                      curr
-                        ? {
-                            ...curr,
-                            steps: [
-                              ...curr.steps,
-                              {
-                                id: `plan_${Date.now()}`,
-                                title: 'Additional step',
-                                done: false,
-                              },
-                            ],
-                          }
-                        : null
-                    );
-                  }}
-                  className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
-                >
-                  <Plus className="w-3 h-3" /> Add step
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {pendingPlanDraft.steps.map((step, sIdx) => (
-                  <div key={step.id} className="flex items-center gap-2">
-                    <span className="text-[11px] font-mono text-slate-400 w-5 shrink-0">
-                      {sIdx + 1}.
-                    </span>
-                    <input
-                      type="text"
-                      value={step.title}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPendingPlanDraft((curr) =>
-                          curr
-                            ? {
-                                ...curr,
-                                steps: curr.steps.map((st, idx) =>
-                                  idx === sIdx ? { ...st, title: val } : st
-                                ),
-                              }
-                            : null
-                        );
-                      }}
-                      style={{
-                        backgroundColor: 'var(--m3-surface)',
-                        borderColor: 'var(--m3-outline)',
-                      }}
-                      className="flex-1 min-h-[34px] px-2.5 rounded-xl border text-xs text-slate-900 dark:text-white"
-                    />
-                    {pendingPlanDraft.steps.length > 1 && (
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() =>
-                          setPendingPlanDraft((curr) =>
-                            curr
-                              ? { ...curr, steps: curr.steps.filter((_, idx) => idx !== sIdx) }
-                              : null
-                          )
-                        }
-                        aria-label="Remove plan step"
-                        className="text-slate-400 hover:text-rose-500 p-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInput(pendingPlanDraft.prompt);
-                    setAttachments(pendingPlanDraft.attachments);
-                    setPendingPlanDraft(null);
-                  }}
-                  className="min-h-[36px] px-3 rounded-full text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-white"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const draft = pendingPlanDraft;
-                    setPendingPlanDraft(null);
-                    void sendMessage(draft.prompt, { attachments: draft.attachments });
-                  }}
-                  style={{
-                    backgroundColor: 'var(--m3-surface-container-high)',
-                    borderColor: 'var(--m3-outline)',
-                  }}
-                  className="min-h-[36px] px-3.5 rounded-full border text-xs font-semibold text-slate-700 dark:text-slate-200"
-                >
-                  Run Direct
-                </button>
-                <button
-                  type="button"
-                  data-testid="approve-plan-execute-btn"
-                  onClick={() => {
-                    const draft = pendingPlanDraft;
-                    setPendingPlanDraft(null);
-                    void sendMessage(buildPlanGuidedPrompt(draft.prompt, draft.steps), {
-                      attachments: draft.attachments,
-                      displayText: draft.prompt,
-                    });
-                  }}
-                  style={{
-                    backgroundColor: 'var(--m3-primary)',
-                    color: 'var(--m3-on-primary)',
-                  }}
-                  className="min-h-[36px] px-4 rounded-full text-xs font-semibold"
-                >
-                  Approve & Execute
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Unified Rounded ChatGPT/Gemini Composer with Upward Source Popover */}
-        <form
-          onSubmit={handleSend}
-          style={{ backgroundColor: 'var(--m3-surface)' }}
-          className="chat-composer-shell shrink-0 px-3 sm:px-6 pt-1 pb-2.5"
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept="image/*,.txt,.md,.markdown,.csv,.tsv,.xlsx,.xls,.json,.yaml,.yml,.pdf,.py,.js,.ts,.tsx,.jsx,.html,.css,.sql,.log"
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files?.length) {
-                void handleFilesSelected(e.target.files);
-                e.target.value = '';
-              }
-            }}
-          />
-
-          <div className="chat-composer-width max-w-3xl mx-auto relative">
-            {isRunning && (
-              <p className="chat-running" role="status">
-                {pendingApproval ? 'Waiting for tool approval' : 'Run in progress'}
-              </p>
-            )}
-            {/* Upward Knowledge Source Popover (Never clips on mobile) */}
-            <AnimatePresence>
-              {sourceMenuOpen && (
-                <motion.div
-                  ref={sourceMenuRef}
-                  initial={{ opacity: 0, y: 8, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 6, scale: 0.98 }}
-                  transition={M3_EMPHASIZED_EASE}
-                  role="menu"
-                  aria-label="Choose knowledge source"
-                  style={{
-                    backgroundColor: 'var(--m3-surface-container-high)',
-                    borderColor: 'var(--m3-outline)',
-                  }}
-                  className="absolute left-0 bottom-full mb-2 w-72 max-w-[calc(100vw-24px)] rounded-2xl border p-1.5 shadow-xl z-30"
-                >
-                  <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    Answer Knowledge Source
-                  </div>
-                  {KNOWLEDGE_SOURCE_OPTIONS.map(({ id, label, hint, Icon }) => {
-                    const selected = activeKnowledgeSource === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        data-testid={`source-chip-${id}`}
-                        onClick={() => {
-                          triggerHaptic(settings.hapticsEnabled, 'light');
-                          setKnowledgeSource(id);
-                          setSourceMenuOpen(false);
-                        }}
+                        onClick={handleToggleVoiceDictation}
+                        aria-label={isListening ? 'Stop voice dictation' : 'Voice dictation'}
                         style={
-                          selected
+                          isListening
                             ? {
                                 backgroundColor: 'var(--m3-primary-container)',
                                 color: 'var(--m3-on-primary-container)',
                               }
                             : undefined
                         }
-                        className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left flex items-center justify-between gap-2.5 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors"
+                        className={`min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                          isListening
+                            ? 'animate-pulse'
+                            : 'text-[var(--hub-muted)] hover:text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container-high)]'
+                        }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Icon className="w-4 h-4 shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold truncate">{label}</div>
-                            <div className="text-[11px] opacity-75 truncate">{hint}</div>
-                          </div>
-                        </div>
-                        {selected && <Check className="w-4 h-4 shrink-0" />}
+                        {isListening ? (
+                          <MicOff className="w-5 h-5" />
+                        ) : (
+                          <Mic className="w-5 h-5" />
+                        )}
                       </button>
-                    );
-                  })}
-                </motion.div>
-              )}
-            </AnimatePresence>
 
-            {/* Upward MCP Resource (@) & Prompt (/) Picker Popover */}
-            <AnimatePresence>
-              {mcpPickerMode && (
-                <motion.div
-                  initial={{ opacity: 0, y: 8, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 6, scale: 0.98 }}
-                  transition={M3_EMPHASIZED_EASE}
-                  data-testid={`mcp-${mcpPickerMode}-popover`}
-                  style={{
-                    backgroundColor: 'var(--m3-surface-container-high)',
-                    borderColor: 'var(--m3-outline)',
-                  }}
-                  className="absolute left-0 bottom-full mb-2 w-80 max-w-[calc(100vw-24px)] max-h-64 overflow-y-auto rounded-2xl border p-1.5 shadow-xl z-30"
-                >
-                  <div className="flex items-center justify-between px-3 py-1.5">
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      {mcpPickerMode === 'resource' ? 'Attach MCP Resource (@)' : 'Insert MCP Prompt (/)'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setMcpPickerMode(null)}
-                      aria-label="Close MCP picker"
-                      className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {mcpBusy && (
-                    <div className="px-3 py-2 text-xs text-blue-600 dark:text-blue-400 inline-flex items-center gap-1.5">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Fetching from MCP server...</span>
-                    </div>
-                  )}
-
-                  {mcpPickerMode === 'resource' ? (
-                    filteredMcpResources.length === 0 ? (
-                      <div className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
-                        No matching MCP resources found.
-                      </div>
-                    ) : (
-                      filteredMcpResources.map(({ server, resource }) => (
+                      {isRunning ? (
                         <button
-                          key={`${server.id}:${resource.uri}`}
                           type="button"
-                          onClick={() => void handleSelectMcpResource(server, resource)}
-                          className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors"
+                          onClick={() => {
+                            triggerHaptic(settings.hapticsEnabled, 'warning');
+                            stopRun();
+                          }}
+                          aria-label="Stop generation"
+                          className="min-h-[40px] px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
                         >
-                          <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                            @{resource.name}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
-                            {server.name} · {resource.uri}
-                          </div>
+                          <Square aria-hidden="true" className="w-3.5 h-3.5 fill-current" />
+                          <span>Stop</span>
                         </button>
-                      ))
-                    )
-                  ) : filteredMcpPrompts.length === 0 ? (
-                    <div className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
-                      No matching MCP prompts found.
-                    </div>
-                  ) : (
-                    filteredMcpPrompts.map(({ server, prompt }) => (
-                      <button
-                        key={`${server.id}:${prompt.name}`}
-                        type="button"
-                        onClick={() => void handleSelectMcpPrompt(server, prompt)}
-                        className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors"
-                      >
-                        <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                          /{prompt.name}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {server.name}
-                          {prompt.description ? ` · ${prompt.description}` : ''}
-                        </div>
-                      </button>
-                    ))
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <div
-              style={{
-                backgroundColor: 'var(--m3-surface-container-high)',
-                borderColor: 'var(--m3-outline)',
-              }}
-              className="chat-composer border px-3.5 pt-3 pb-2.5 space-y-2"
-            >
-              {uploadError && (
-                <div className="text-xs text-rose-600 dark:text-rose-400 px-1">{uploadError}</div>
-              )}
-
-              {/* Attached Files & Images Preview Strip */}
-              {attachments.length > 0 && (
-                <div className="flex flex-wrap gap-2 px-1">
-                  {attachments.map((att) => (
-                    <div
-                      key={att.id}
-                      style={{
-                        backgroundColor: 'var(--m3-surface-container)',
-                        borderColor: 'var(--m3-outline)',
-                      }}
-                      className="relative flex items-center gap-2 rounded-2xl border pl-2 pr-1.5 py-1.5 text-xs text-slate-800 dark:text-slate-200"
-                    >
-                      {att.kind === 'image' && att.previewUrl ? (
-                        <img
-                          src={att.previewUrl}
-                          alt={att.name}
-                          className="w-8 h-8 rounded-lg object-cover shrink-0"
-                        />
                       ) : (
-                        <FileText className="w-4 h-4 text-slate-500 shrink-0" />
-                      )}
-                      <div className="min-w-0 max-w-[140px]">
-                        <button type="button" className="truncate font-medium underline max-w-full" onClick={() => setPreviewAttachment(att.id)}>{att.name}</button>
-                        <div className="text-[10px] text-slate-500">{formatFileSize(att.size)}</div>
-                      </div>
-                      {isTabularAttachment(att) && (
                         <button
-                          type="button"
-                          onClick={() => handleAnalyzeDatasetAttachment(att)}
-                          title="Open tabular explorer in Canvas"
-                          className="min-h-[24px] px-2 rounded-full bg-blue-600 text-white text-[10px] font-semibold inline-flex items-center gap-1 hover:bg-blue-700"
+                          type="submit"
+                          disabled={!input.trim() && attachments.length === 0}
+                          aria-label="Send message"
+                          style={
+                            input.trim() || attachments.length > 0
+                              ? { background: 'var(--hub-button-gradient)', color: '#FFFFFF' }
+                              : undefined
+                          }
+                          className="chat-send min-h-[40px] min-w-[44px] px-4 flex items-center justify-center gap-1.5 shrink-0"
                         >
-                          <FileSpreadsheet className="w-3 h-3" />
-                          <span>Analyze</span>
+                          <span>Send</span>
+                          <ArrowUp aria-hidden="true" className="w-4 h-4" />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveAttachment(att.id)}
-                        aria-label={`Remove ${att.name}`}
-                        className="min-h-[26px] min-w-[26px] rounded-full flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-slate-200/70 dark:hover:bg-slate-700"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
                     </div>
-                  ))}
-                </div>
-              )}
-
-              {selectedAttachment && <section className="rounded-xl border p-2 space-y-2 text-xs"><div className="flex justify-between gap-2"><strong className="truncate">{selectedAttachment.name}</strong><button type="button" className="underline" onClick={() => setPreviewAttachment(null)}>Close preview</button></div>{selectedAttachment.kind === 'image' && selectedAttachment.previewUrl ? <img src={selectedAttachment.previewUrl} alt={selectedAttachment.name} className="max-h-40 object-contain" /> : <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words">{selectedAttachment.textContent?.slice(0, 5000) || 'No text preview available.'}</pre>}</section>}
-
-              {shouldOfferProPlan(input, activeChatMode) && !planMode && !pendingPlanDraft && (
-                <div className="px-1 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>Multi-step Pro task detected — want to review a plan first?</span>
-                  <button
-                    type="button"
-                    onClick={() => setPlanMode(true)}
-                    className="font-semibold text-blue-600 dark:text-blue-400 hover:underline shrink-0"
-                  >
-                    Enable Plan Mode
-                  </button>
-                </div>
-              )}
-
-              <textarea
-                ref={composerRef}
-                rows={1}
-                value={input}
-                onChange={(e) => handleComposerChange(e.target.value)}
-                onPaste={(e) => {
-                  const files = Array.from(e.clipboardData?.files ?? []);
-                  if (files.length > 0) {
-                    void handleFilesSelected(files);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape' && mcpPickerMode) {
-                    setMcpPickerMode(null);
-                    return;
-                  }
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
-                  }
-                }}
-                placeholder={
-                  isListening
-                    ? 'Listening...'
-                    : activeChatMode === 'study'
-                      ? 'Ask anything to study, quiz, or outline...'
-                      : activeChatMode === 'general'
-                        ? 'Describe a task or ask a question…'
-                        : `Ask ${activeAgent.name}... (@, /)`
-                }
-                aria-label="Chat message input"
-                className="w-full min-h-[44px] max-h-36 px-1.5 py-1.5 leading-[22px] bg-transparent text-[15px] text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 resize-none focus:outline-none"
-              />
-
-              {/* Compact Bottom Action Toolbar inside Composer */}
-              <div className="chat-composer-actions flex items-end justify-between gap-2">
-                <div className="chat-composer-tools flex flex-wrap items-center gap-1.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    aria-label="Upload picture or file"
-                    title="Attach pics or files (max 5 MB)"
-                    style={{
-                      backgroundColor: 'var(--m3-surface-container)',
-                      borderColor: 'var(--m3-outline)',
-                    }}
-                    className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] rounded-full border flex items-center justify-center shrink-0 text-slate-700 dark:text-slate-200 hover:opacity-90 transition-opacity"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="source-menu-trigger"
-                    onClick={() => setSourceMenuOpen((o) => !o)}
-                    aria-expanded={sourceMenuOpen}
-                    aria-label={`Knowledge source: ${activeSourceOption.label}`}
-                    style={
-                      activeKnowledgeSource !== 'auto'
-                        ? {
-                            backgroundColor: 'var(--m3-primary-container)',
-                            color: 'var(--m3-on-primary-container)',
-                            borderColor: 'var(--m3-primary)',
-                          }
-                        : {
-                            backgroundColor: 'var(--m3-surface-container)',
-                            borderColor: 'var(--m3-outline)',
-                          }
-                    }
-                    className="min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-                  >
-                    <activeSourceOption.Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{activeSourceOption.shortLabel}</span>
-                    <ChevronUp className="w-3 h-3 opacity-70 shrink-0" />
-                  </button>
-
-                  <ChatActionGroup placement="composer" label="More composer tools">
-                    <button
-                      type="button"
-                      data-testid="macros-picker-btn"
-                      onClick={() => setMacrosSheetOpen(true)}
-                      aria-label="Open saved prompt macros"
-                      title="Saved Prompt Macros ({{var}})"
-                      style={{
-                        backgroundColor: 'var(--m3-surface-container)',
-                        borderColor: 'var(--m3-outline)',
-                      }}
-                      className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 shrink-0 hover:opacity-90"
-                    >
-                      <BookMarked className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Macros</span>
-                    </button>
-
-                    {availableResources.length > 0 && (
-                      <button
-                        type="button"
-                        data-testid="mcp-resource-picker-btn"
-                        onClick={() => {
-                          setMcpPickerQuery('');
-                          setMcpPickerMode((m) => (m === 'resource' ? null : 'resource'));
-                        }}
-                        aria-label="Attach MCP resource"
-                        title="Attach MCP resource (@)"
-                        style={{
-                          backgroundColor: 'var(--m3-surface-container)',
-                          borderColor: 'var(--m3-outline)',
-                        }}
-                        className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 shrink-0 hover:opacity-90"
-                      >
-                        <AtSign className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Resource</span>
-                      </button>
-                    )}
-
-                    {availablePrompts.length > 0 && (
-                      <button
-                        type="button"
-                        data-testid="mcp-prompt-picker-btn"
-                        onClick={() => {
-                          setMcpPickerQuery('');
-                          setMcpPickerMode((m) => (m === 'prompt' ? null : 'prompt'));
-                        }}
-                        aria-label="Insert MCP prompt template"
-                        title="Insert MCP prompt (/)"
-                        style={{
-                          backgroundColor: 'var(--m3-surface-container)',
-                          borderColor: 'var(--m3-outline)',
-                        }}
-                        className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:px-2.5 rounded-full border text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 shrink-0 hover:opacity-90"
-                      >
-                        <Terminal className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Prompt</span>
-                      </button>
-                    )}
-
-                    {'speechSynthesis' in window && (
-                      <button type="button" aria-pressed={voiceReplies} onClick={() => {
-                        spokenReplyId.current = lastMsg?.id;
-                        voiceConversationId.current = activeConversationId;
-                        if (voiceReplies) {
-                          window.speechSynthesis.cancel();
-                          setSpeakingMsgId(null);
-                        }
-                        setVoiceReplies(!voiceReplies);
-                      }} className="self-start inline-flex items-center gap-1.5 text-xs font-medium px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700">
-                        <Volume2 className="w-3.5 h-3.5" />
-                        Voice replies {voiceReplies ? 'on' : 'off'}
-                      </button>
-                    )}
-                  </ChatActionGroup>
-
-                  {activeKnowledgeSource === 'uploaded' && attachments.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="chat-attach-reminder text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline truncate"
-                    >
-                      Attach file
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleToggleVoiceDictation}
-                    aria-label={isListening ? 'Stop voice dictation' : 'Voice dictation'}
-                    style={
-                      isListening
-                        ? {
-                            backgroundColor: 'var(--m3-primary-container)',
-                            color: 'var(--m3-on-primary-container)',
-                          }
-                        : undefined
-                    }
-                    className={`min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                      isListening
-                        ? 'animate-pulse'
-                        : 'text-slate-500 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60'
-                    }`}
-                  >
-                    {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-                  </button>
-
-                  {isRunning ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic(settings.hapticsEnabled, 'warning');
-                        stopRun();
-                      }}
-                      aria-label="Stop generation"
-                      className="min-h-[40px] px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-medium text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
-                    >
-                      <Square aria-hidden="true" className="w-3.5 h-3.5 fill-current" />
-                      <span>Stop</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      disabled={!input.trim() && attachments.length === 0}
-                      aria-label="Send message"
-                      style={
-                        input.trim() || attachments.length > 0
-                          ? {
-                              backgroundColor: 'var(--m3-primary)',
-                              color: 'var(--m3-on-primary)',
-                            }
-                          : undefined
-                      }
-                      className="chat-send min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 shrink-0"
-                    >
-                      <span>Send</span><ArrowUp aria-hidden="true" className="w-4 h-4" />
-                    </button>
-                  )}
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
-        </form>
+            </form>
+          </>
+        )}
       </div>
 
       {/* Pro Coding & Document Canvas Split Pane / Mobile Sheet */}
-      {canvasOpen && canvasSaveFailed && <div role="alert" className="absolute bottom-20 right-4 z-50 rounded-xl bg-rose-700 text-white p-3 text-xs">Canvas autosave failed. Export your work to retain a copy.</div>}
+      {canvasOpen && canvasSaveFailed && (
+        <div
+          role="alert"
+          className="absolute bottom-20 right-4 z-50 rounded-xl bg-rose-700 text-white p-3 text-xs"
+        >
+          Canvas autosave failed. Export your work to retain a copy.
+        </div>
+      )}
       <ProCanvasPanel
         key={JSON.stringify([canvasScope, activeConversationId])}
         open={canvasOpen}
@@ -3009,7 +3082,10 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         onAskCanvasAction={(promptText, label) => {
           void handleQuickPrompt(promptText, label);
         }}
-        onClose={() => { saveCanvasDraft(); setCanvasOpen(false); }}
+        onClose={() => {
+          saveCanvasDraft();
+          setCanvasOpen(false);
+        }}
       />
 
       <CodeWorkspaceDrawer
@@ -3043,16 +3119,26 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         onClose={() => setGithubConnectOpen(false)}
       />
 
-      {/* Dedicated Model Switcher Sheet (Completely Separate from Agents) */}
+      {/* Dedicated Model Switcher Sheet */}
       {(modelSheetOpen || roleSheet) && (
         <ModelSwitcherSheet
           key={roleSheet ?? 'chat'}
           open
-          onClose={() => { setModelSheetOpen(false); setRoleSheet(null); }}
+          onClose={() => {
+            setModelSheetOpen(false);
+            setRoleSheet(null);
+          }}
           dynamicModels={dynamicModels}
-          activeModelId={roleSheet
-            ? resolveCodingRoleModel(roleSheet, codeOrchestration, orchestratorModels, activeModel.id).model.id
-            : activeModel.id}
+          activeModelId={
+            roleSheet
+              ? resolveCodingRoleModel(
+                  roleSheet,
+                  codeOrchestration,
+                  orchestratorModels,
+                  activeModel.id
+                ).model.id
+              : activeModel.id
+          }
           providerKeys={providerKeys}
           manualModelOverrides={settings.manualModelOverrides ?? []}
           preferredRoutes={settings.preferredRoutes ?? {}}
@@ -3064,7 +3150,9 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
           onUseAutomatic={roleSheet ? () => setCodeRoleAssignment(roleSheet, null) : undefined}
           onToggleManualOverride={toggleManualModelOverride}
           onSelectPreferredRoute={setPreferredRoute}
-          onSelectModel={roleSheet ? (modelId) => setCodeRoleAssignment(roleSheet, modelId) : setActiveModel}
+          onSelectModel={
+            roleSheet ? (modelId) => setCodeRoleAssignment(roleSheet, modelId) : setActiveModel
+          }
           onRefresh={syncModels}
           onOpenSettings={onOpenSettings}
         />
@@ -3088,7 +3176,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         conversations={conversations}
         activeConversationId={activeConv?.id ?? null}
         onSelect={selectConversation}
-        onNewChat={() => startNewConversation(activeAgent.id, activeModel.id)}
+        onNewChat={handleStartFreshChat}
         onRename={renameConversation}
         onDelete={deleteConversation}
       />
@@ -3179,7 +3267,9 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         open={Boolean(promptArgsTarget)}
         onClose={() => setPromptArgsTarget(null)}
         title={promptArgsTarget ? `/${promptArgsTarget.prompt.name}` : 'Prompt Arguments'}
-        subtitle={promptArgsTarget?.prompt.description ?? 'Provide arguments for this MCP prompt'}
+        subtitle={
+          promptArgsTarget?.prompt.description ?? 'Provide arguments for this MCP prompt'
+        }
       >
         {promptArgsTarget && (
           <form
@@ -3195,7 +3285,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
           >
             {(promptArgsTarget.prompt.arguments ?? []).map((arg) => (
               <div key={arg.name}>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                   {arg.name} {arg.required ? '*' : '(optional)'}
                 </label>
                 <input
@@ -3206,18 +3296,14 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                     setPromptArgsValues((prev) => ({ ...prev, [arg.name]: e.target.value }))
                   }
                   placeholder={arg.description ?? `Enter ${arg.name}`}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
                 />
               </div>
             ))}
             <button
               type="submit"
               disabled={mcpBusy}
-              style={{
-                backgroundColor: 'var(--m3-primary)',
-                color: 'var(--m3-on-primary)',
-              }}
-              className="w-full min-h-[46px] rounded-full text-sm font-semibold disabled:opacity-50"
+              className="hub-btn-primary w-full !min-h-[46px]"
             >
               {mcpBusy ? 'Loading prompt...' : 'Insert into Composer'}
             </button>
@@ -3279,7 +3365,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         }}
         onSwitchMode={(mode) => setChatMode(mode)}
         onSelectProject={(projectId) => setConversationProject(projectId)}
-        onStartNewChat={() => startNewConversation(activeAgent.id, activeModel.id)}
+        onStartNewChat={handleStartFreshChat}
         onToggleCompare={() => setCompareEnabled((v) => !v)}
         onOpenTrace={() => {
           if (conversationTraces[0]) {

@@ -785,7 +785,7 @@ export const useHubStore = create<HubState>((set, get) => {
     syncStatus: 'idle',
     lastSyncedAt: null,
     syncError: null,
-    activeTab: 'chat',
+    activeTab: 'dashboard',
     servers: initialMeta.servers,
     agents: initialMeta.agents,
     settings: initialMeta.settings,
@@ -856,7 +856,7 @@ export const useHubStore = create<HubState>((set, get) => {
       set({
         authUser: null,
         authGuestMode: false,
-        activeTab: 'chat',
+        activeTab: 'dashboard',
         syncStatus: 'idle',
         lastSyncedAt: null,
         syncError: null,

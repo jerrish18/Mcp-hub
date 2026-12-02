@@ -95,8 +95,31 @@ export function sanitizeSettingsForSync(settings: AppSettings): AppSettings {
           reviewer: rawOrch.roles?.reviewer ? String(rawOrch.roles.reviewer).slice(0, 160) : null,
         },
         autoRun: Boolean(rawOrch.autoRun),
+        executionStyle:
+          rawOrch.executionStyle === 'fast' || rawOrch.executionStyle === 'plan'
+            ? rawOrch.executionStyle
+            : ('auto' as const),
       })
     : undefined;
+
+  const preferredRoutes: Record<string, AppSettings['preferredRoutes'] extends Record<string, infer V> | undefined ? V : never> = {};
+  if (settings.preferredRoutes && typeof settings.preferredRoutes === 'object') {
+    const validProviders = new Set([
+      'gemini',
+      'groq',
+      'openrouter',
+      'cloudflare',
+      'nvidia',
+      'kilo',
+      'modelscope',
+      'amd',
+    ]);
+    for (const [k, v] of Object.entries(settings.preferredRoutes).slice(0, 100)) {
+      if (typeof k === 'string' && k.trim() && typeof v === 'string' && validProviders.has(v)) {
+        preferredRoutes[k.trim().slice(0, 160)] = v as NonNullable<AppSettings['preferredRoutes']>[string];
+      }
+    }
+  }
 
   const resolvedTheme =
     settings.theme === 'light' || settings.theme === 'dark' ? settings.theme : 'system';
@@ -132,6 +155,7 @@ export function sanitizeSettingsForSync(settings: AppSettings): AppSettings {
     onboardingCompleted: Boolean(settings.onboardingCompleted),
     localModelToolsEnabled: Boolean(settings.localModelToolsEnabled),
     manualModelOverrides,
+    preferredRoutes,
     ...(codeOrchestration ? { codeOrchestration } : {}),
   });
 }
@@ -328,7 +352,6 @@ export function sanitizeConversationForSync(conv: Conversation): Conversation {
       : undefined;
 
   return stripUndefined({
-    ...conv,
     id: sanitizeDocId(conv.id, 'conv'),
     title: (conv.title || 'New Chat').trim().slice(0, 200) || 'New Chat',
     agentId: (conv.agentId || '').trim().slice(0, 128) || 'agent_general',

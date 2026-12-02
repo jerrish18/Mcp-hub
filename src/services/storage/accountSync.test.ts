@@ -180,6 +180,7 @@ test('sanitized workspace settings and conversations only emit Firestore-allowli
     'onboardingCompleted',
     'localModelToolsEnabled',
     'manualModelOverrides',
+    'preferredRoutes',
     'codeOrchestration',
   ]);
 
@@ -187,6 +188,7 @@ test('sanitized workspace settings and conversations only emit Firestore-allowli
     ...DEFAULT_SETTINGS,
     theme: 'invalid-theme' as typeof DEFAULT_SETTINGS.theme,
     accentTheme: 'invalid-accent' as typeof DEFAULT_SETTINGS.accentTheme,
+    preferredRoutes: { 'gemini-4-hydrogen': 'gemini' },
   });
 
   for (const key of Object.keys(sanitizedSettings)) {
@@ -194,23 +196,29 @@ test('sanitized workspace settings and conversations only emit Firestore-allowli
   }
   assert.equal(sanitizedSettings.theme, 'system');
   assert.equal(sanitizedSettings.accentTheme, 'pixel_blue');
+  assert.deepEqual(sanitizedSettings.preferredRoutes, { 'gemini-4-hydrogen': 'gemini' });
   assert.deepEqual(Object.keys(sanitizedSettings.codeOrchestration ?? {}).sort(), [
     'autoRun',
+    'executionStyle',
     'mode',
     'roles',
   ]);
 
-  const sanitizedConv = sanitizeConversationForSync({
+  const dirtyConv = {
     ...makeConv('conv:bad/id', 5000, 1),
     effort: 'extreme' as Conversation['effort'],
     chatMode: 'unknown' as Conversation['chatMode'],
     knowledgeSource: 'unknown' as Conversation['knowledgeSource'],
     forkedFrom: { conversationId: 'conv_parent', messageId: 'm_0' },
-  });
+    ghostShadowField: 'should-be-stripped',
+  } as Conversation;
+
+  const sanitizedConv = sanitizeConversationForSync(dirtyConv);
   assert.match(sanitizedConv.id, /^[a-zA-Z0-9_-]+$/);
   assert.equal(sanitizedConv.effort, 'medium');
   assert.equal(sanitizedConv.chatMode, 'professional');
   assert.equal(sanitizedConv.knowledgeSource, 'auto');
+  assert.equal('ghostShadowField' in sanitizedConv, false);
   assert.deepEqual(sanitizedConv.forkedFrom, {
     conversationId: 'conv_parent',
     messageId: 'm_0',

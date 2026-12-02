@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Server,
   ShieldAlert,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -44,8 +45,10 @@ import {
   McpServerConfigSchema,
   type ServerSecretPayload,
 } from '../../types';
+import { AccordionSection } from '../../ui/AccordionSection';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { M3Switch } from '../../ui/M3Switch';
+import { OverflowMenu } from '../../ui/OverflowMenu';
 import { SkeletonCard } from '../../ui/Skeleton';
 import { triggerHaptic } from '../../utils/haptics';
 import { cardStaggerContainer, cardStaggerItem } from '../../utils/motion';
@@ -86,13 +89,13 @@ function ServerStatusLabel({ status }: { status: McpServerConfig['status'] }) {
       );
     case 'connecting':
       return (
-        <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 dark:text-blue-400">
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--m3-primary)]">
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
           Connecting
         </span>
       );
     default:
-      return <span className="text-xs text-slate-500 dark:text-slate-400">Disconnected</span>;
+      return <span className="text-xs text-[var(--hub-muted)]">Disconnected</span>;
   }
 }
 
@@ -200,9 +203,7 @@ export function ServersScreen() {
     const interval = window.setInterval(() => {
       const activeRemote = useHubStore
         .getState()
-        .servers.filter(
-          (s) => s.status === 'connected' && !s.url.startsWith('virtual://')
-        );
+        .servers.filter((s) => s.status === 'connected' && !s.url.startsWith('virtual://'));
       for (const srv of activeRemote) {
         void pingServer(srv.id);
       }
@@ -431,18 +432,14 @@ export function ServersScreen() {
   };
 
   return (
-    <div
-      style={{ backgroundColor: 'var(--m3-surface)' }}
-      className="workspace-scroll"
-    >
+    <div className="workspace-scroll">
       <div className="workspace-content servers-content">
         <div className="workspace-page-heading">
           <div>
-            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-              MCP Servers
-            </h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Connect and manage remote MCP tools · {servers.filter((server) => server.status === 'connected').length} connected
+            <h1>MCP Servers</h1>
+            <p className="text-sm">
+              Connect and manage remote MCP tools ·{' '}
+              {servers.filter((server) => server.status === 'connected').length} connected
             </p>
           </div>
           <div className="page-actions flex flex-wrap items-center gap-2">
@@ -453,51 +450,46 @@ export function ServersScreen() {
                 setJsonImportError('');
                 setJsonImportOpen(true);
               }}
-              style={{
-                backgroundColor: 'var(--m3-surface-container)',
-                borderColor: 'var(--m3-outline)',
-              }}
-              className="min-h-[44px] px-3.5 py-2 rounded-full border text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap hover:opacity-90"
+              className="workspace-secondary inline-flex items-center gap-1.5"
             >
               <FileJson className="w-4 h-4" />
               <span>Import JSON</span>
             </button>
-            <button
-              type="button"
-              onClick={openNewEditor}
-              style={{
-                backgroundColor: 'var(--m3-primary)',
-                color: 'var(--m3-on-primary)',
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-full text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity hover:opacity-90"
-            >
+            <button type="button" onClick={openNewEditor} className="hub-btn-primary">
               <Plus className="w-4 h-4" />
               <span>Add Server</span>
             </button>
           </div>
         </div>
 
-        {/* Quick connect Quick-Add Strip */}
-        <section
-          style={{
-            backgroundColor: 'var(--m3-surface-container)',
-            borderColor: 'var(--m3-outline)',
-          }}
-          className="workspace-card border p-4 space-y-3"
+        {/* Progressive-Disclosure Collapsed Presets & Quick Connect */}
+        <AccordionSection
+          title="Templates & Quick Connect"
+          subtitle="GitHub, YouTube, Canva, Notion, Linear, Slack, Google Drive & Postgres"
+          icon={<Sparkles className="w-4 h-4" />}
+          badge={
+            <span className="text-xs font-medium text-[var(--hub-muted)] tabular-nums">
+              {PRO_WORK_MCP_TEMPLATES.length + 3} presets
+            </span>
+          }
+          defaultOpen={false}
         >
-          <div>
-            <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-              Quick connect
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Built-in Workspace Sandbox works offline with 4 starter tools. Tap any preset below to configure a remote HTTPS MCP endpoint.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2 pb-1">
+          <p className="text-xs text-[var(--hub-muted)]">
+            Built-in Workspace Sandbox runs locally with 4 starter tools. Select any preset below to configure a remote HTTPS MCP endpoint.
+          </p>
+
+          <div className="flex flex-wrap gap-2">
             {(['github', 'youtube', 'canva'] as const).map((presetKey) => {
-              const existing = servers.find((s) => s.presetId === presetKey || s.id === `srv_${presetKey}`);
+              const existing = servers.find(
+                (s) => s.presetId === presetKey || s.id === `srv_${presetKey}`
+              );
               const connected = existing?.status === 'connected';
-              const label = presetKey === 'github' ? 'GitHub REST / Copilot' : presetKey === 'youtube' ? 'YouTube Data' : 'Canva Connect';
+              const label =
+                presetKey === 'github'
+                  ? 'GitHub REST / Copilot'
+                  : presetKey === 'youtube'
+                    ? 'YouTube Data'
+                    : 'Canva Connect';
               return (
                 <button
                   key={presetKey}
@@ -515,7 +507,7 @@ export function ServersScreen() {
                           borderColor: 'var(--m3-outline)',
                         }
                   }
-                  className="min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="min-h-[42px] px-3.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 text-[var(--hub-ink)]"
                 >
                   {connected ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
                   <span>{label}</span>
@@ -523,6 +515,7 @@ export function ServersScreen() {
               );
             })}
           </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {PRO_WORK_MCP_TEMPLATES.map((tpl) => {
               const existing = servers.find((s) => s.presetId === tpl.presetId);
@@ -543,65 +536,45 @@ export function ServersScreen() {
                   type="button"
                   data-testid={`pro-mcp-preset-${tpl.presetId}`}
                   onClick={() => openProTemplateEditor(tpl)}
-                  style={{
-                    backgroundColor: 'var(--m3-surface)',
-                    borderColor: 'var(--m3-outline)',
-                  }}
-                  className="min-h-[60px] p-3 rounded-2xl border text-left flex items-center justify-between gap-2.5 hover:opacity-90 transition-opacity"
+                  className="min-h-[60px] p-3 rounded-2xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-left flex items-center justify-between gap-2.5 hover:border-[var(--m3-primary)]/50 transition-colors"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      style={{
-                        backgroundColor: 'var(--m3-primary-container)',
-                        color: 'var(--m3-on-primary-container)',
-                      }}
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                    >
+                    <span className="hub-medallion !w-9 !h-9">
                       <Icon className="w-4 h-4" />
                     </span>
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                      <div className="text-xs font-semibold text-[var(--hub-ink)] truncate">
                         {tpl.name}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      <div className="text-[11px] text-[var(--hub-muted)] truncate">
                         {tpl.tagline}
                       </div>
                     </div>
                   </div>
-                  <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0 inline-flex items-center gap-0.5">
-                    {existing ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Plus className="w-3.5 h-3.5" />}
+                  <span className="text-[11px] font-semibold text-[var(--m3-primary)] shrink-0 inline-flex items-center gap-0.5">
+                    {existing ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
                     <span>{existing ? 'Added' : 'Setup'}</span>
                   </span>
                 </button>
               );
             })}
           </div>
-        </section>
+        </AccordionSection>
 
         {servers.length === 0 ? (
-          <div
-            style={{
-              backgroundColor: 'var(--m3-surface-container)',
-              borderColor: 'var(--m3-outline)',
-            }}
-            className="workspace-card border p-8 text-center space-y-3"
-          >
-            <Server className="w-8 h-8 text-slate-400 mx-auto" />
-            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+          <div className="hub-glass-card p-8 text-center space-y-3">
+            <Server className="w-8 h-8 text-[var(--hub-muted)] mx-auto" />
+            <h2 className="font-display text-base font-semibold text-[var(--hub-ink)]">
               No MCP servers configured
             </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            <p className="text-sm text-[var(--hub-muted)] max-w-md mx-auto">
               Connect any remote HTTPS MCP server using OAuth 2.1 PKCE, Bearer token, Basic auth, or custom headers.
             </p>
-            <button
-              type="button"
-              onClick={openNewEditor}
-              style={{
-                backgroundColor: 'var(--m3-primary)',
-                color: 'var(--m3-on-primary)',
-              }}
-              className="min-h-[44px] px-5 py-2 rounded-full text-sm font-semibold"
-            >
+            <button type="button" onClick={openNewEditor} className="hub-btn-primary">
               Add your first MCP server
             </button>
           </div>
@@ -616,7 +589,9 @@ export function ServersScreen() {
               const isExpanded = expandedId === srv.id;
               const enabledToolCount = srv.tools.length - srv.disabledTools.length;
               const presetKey =
-                srv.presetId === 'youtube' || srv.presetId === 'github' || srv.presetId === 'canva'
+                srv.presetId === 'youtube' ||
+                srv.presetId === 'github' ||
+                srv.presetId === 'canva'
                   ? srv.presetId
                   : null;
 
@@ -625,11 +600,7 @@ export function ServersScreen() {
                   key={srv.id}
                   variants={cardStaggerItem}
                   data-testid="server-card"
-                  style={{
-                    backgroundColor: 'var(--m3-surface-container)',
-                    borderColor: 'var(--m3-outline)',
-                  }}
-                  className="workspace-card server-card border"
+                  className="hub-glass-card server-card"
                 >
                   <div className="server-card-header">
                     <button
@@ -638,17 +609,17 @@ export function ServersScreen() {
                       aria-expanded={expandedId === srv.id}
                       className="flex items-center gap-3 min-w-0 w-full sm:flex-1 text-left min-h-[44px]"
                     >
-                      <span className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 text-slate-700 dark:text-slate-200">
-                        <Server className="w-5 h-5" />
+                      <span className="hub-medallion">
+                        <Server className="w-4 h-4" />
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-display text-base font-semibold text-slate-900 dark:text-white truncate">
+                          <span className="font-display text-base font-semibold text-[var(--hub-ink)] truncate">
                             {srv.name}
                           </span>
                           <ServerStatusLabel status={srv.status} />
                         </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        <div className="text-xs text-[var(--hub-muted)] truncate mt-0.5">
                           <span className="font-mono">{srv.url}</span>
                           <span aria-hidden="true"> · </span>
                           <span>{AUTH_LABELS[srv.authType]}</span>
@@ -671,14 +642,14 @@ export function ServersScreen() {
                         </div>
                       </div>
                       {isExpanded ? (
-                        <ChevronDown className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
+                        <ChevronDown className="w-4 h-4 text-[var(--hub-muted)] shrink-0 ml-1" />
                       ) : (
-                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
+                        <ChevronRight className="w-4 h-4 text-[var(--hub-muted)] shrink-0 ml-1" />
                       )}
                     </button>
 
-                    <div className="server-card-actions">
-                      {presetKey && (
+                    <div className="server-card-actions shrink-0">
+                      {presetKey ? (
                         <button
                           type="button"
                           onClick={() => setQuickConnectPreset(presetKey)}
@@ -687,79 +658,113 @@ export function ServersScreen() {
                             backgroundColor: 'var(--m3-primary-container)',
                             color: 'var(--m3-on-primary-container)',
                           }}
-                          className="min-h-[44px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5"
+                          className="min-h-[42px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5"
                         >
                           <KeyRound className="w-3.5 h-3.5" />
                           <span>{srv.status === 'connected' ? 'Credentials' : 'Connect'}</span>
                         </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void connectServer(srv.id)}
+                          aria-label={`Test connection for ${srv.name}`}
+                          className="workspace-secondary !min-h-[42px] inline-flex items-center gap-1.5"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${srv.status === 'connecting' ? 'animate-spin' : ''}`}
+                          />
+                          <span>Test</span>
+                        </button>
                       )}
-                      {srv.status === 'connected' && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={pingingId === srv.id}
-                            onClick={async () => {
-                              setPingingId(srv.id);
-                              try {
-                                await pingServer(srv.id);
-                              } finally {
-                                setPingingId(null);
-                              }
-                            }}
-                            aria-label={`Ping ${srv.name}`}
-                            className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-60"
-                          >
-                            <Activity
-                              className={`w-3.5 h-3.5 ${pingingId === srv.id ? 'animate-pulse' : ''}`}
-                            />
-                            <span>Ping</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void disconnectServer(srv.id)}
-                            aria-label={`Disconnect ${srv.name}`}
-                            className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
-                          >
-                            <PlugZap className="w-3.5 h-3.5" />
-                            <span>Disconnect</span>
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void connectServer(srv.id)}
-                        aria-label={`Test connection for ${srv.name}`}
-                        className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${srv.status === 'connecting' ? 'animate-spin' : ''}`}
-                        />
-                        <span>Test</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openEditEditor(srv)}
-                        aria-label={`Edit ${srv.name}`}
-                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { if (window.confirm(`Delete the server “${srv.name}”?`)) void deleteServer(srv.id); }}
-                        aria-label={`Delete ${srv.name}`}
-                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+
+                      <OverflowMenu label={`Actions for ${srv.name}`}>
+                        {(close) => (
+                          <div className="space-y-0.5">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                close();
+                                void connectServer(srv.id);
+                              }}
+                              className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                            >
+                              <RefreshCw className="w-4 h-4 text-[var(--hub-muted)]" />
+                              <span>Test Connection</span>
+                            </button>
+
+                            {srv.status === 'connected' && (
+                              <>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={pingingId === srv.id}
+                                  onClick={() => {
+                                    close();
+                                    setPingingId(srv.id);
+                                    void pingServer(srv.id).finally(() => setPingingId(null));
+                                  }}
+                                  className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5 disabled:opacity-50"
+                                >
+                                  <Activity className="w-4 h-4 text-[var(--hub-muted)]" />
+                                  <span>Ping Endpoint</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    close();
+                                    void disconnectServer(srv.id);
+                                  }}
+                                  className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                                >
+                                  <PlugZap className="w-4 h-4 text-[var(--hub-muted)]" />
+                                  <span>Disconnect</span>
+                                </button>
+                              </>
+                            )}
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                close();
+                                void openEditEditor(srv);
+                              }}
+                              className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                            >
+                              <Pencil className="w-4 h-4 text-[var(--hub-muted)]" />
+                              <span>Edit Configuration</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                close();
+                                if (window.confirm(`Delete the server “${srv.name}”?`)) {
+                                  void deleteServer(srv.id);
+                                }
+                              }}
+                              className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 flex items-center gap-2.5"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                              <span>Delete Server</span>
+                            </button>
+                          </div>
+                        )}
+                      </OverflowMenu>
                     </div>
                   </div>
 
                   {srv.lastError && (
-                    <div role="alert" className="mx-4 mb-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 space-y-1">
+                    <div
+                      role="alert"
+                      className="mx-4 mb-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 space-y-1"
+                    >
                       <div>{srv.lastError}</div>
                       <div className="text-[11px] opacity-90">
-                        Check that the endpoint uses HTTPS, allows browser CORS requests (or uses a valid token), then tap Test.
+                        Check that the endpoint uses HTTPS, allows browser CORS requests (or uses a valid token), then test again.
                       </div>
                     </div>
                   )}
@@ -771,22 +776,19 @@ export function ServersScreen() {
                   )}
 
                   {isExpanded && srv.status !== 'connecting' && (
-                    <div
-                      style={{ backgroundColor: 'var(--m3-surface)' }}
-                      className="border-t border-slate-200/70 dark:border-slate-800 p-4 space-y-4"
-                    >
+                    <div className="border-t border-[var(--m3-outline)]/65 p-4 space-y-4 bg-[var(--m3-surface)]/45 rounded-b-[22px]">
                       <div>
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                          <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                          <h3 className="text-xs font-semibold text-[var(--hub-muted)]">
                             Discovered Tools ({srv.tools.length})
                           </h3>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="text-[11px] text-[var(--hub-muted)]">
                             Read-only runs automatically · Write actions ask approval
                           </span>
                         </div>
                         {srv.tools.length === 0 ? (
-                          <p className="text-xs text-slate-500 dark:text-slate-400">
-                            No tools discovered yet. Tap Test to connect and preview available tools.
+                          <p className="text-xs text-[var(--hub-muted)]">
+                            No tools discovered yet. Run Test Connection to preview available tools.
                           </p>
                         ) : (
                           <div className="space-y-1.5">
@@ -796,18 +798,20 @@ export function ServersScreen() {
                               return (
                                 <div
                                   key={tool.name}
-                                  style={{
-                                    backgroundColor: 'var(--m3-surface-container)',
-                                    borderColor: 'var(--m3-outline)',
-                                  }}
-                                  className="min-h-[52px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3"
+                                  className="min-h-[52px] px-3.5 py-2.5 rounded-2xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] flex items-center justify-between gap-3"
                                 >
                                   <div className="min-w-0">
-                                    <div className="text-sm font-medium font-mono text-slate-900 dark:text-slate-100 truncate">
+                                    <div className="text-sm font-medium font-mono text-[var(--hub-ink)] truncate">
                                       {tool.name}
                                     </div>
-                                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                                      <span className={readOnly ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-400 font-medium'}>
+                                    <div className="text-xs text-[var(--hub-muted)] truncate">
+                                      <span
+                                        className={
+                                          readOnly
+                                            ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                                            : 'text-amber-700 dark:text-amber-400 font-medium'
+                                        }
+                                      >
                                         {readOnly ? 'Read-only (auto-runs)' : 'Write approval required'}
                                       </span>
                                       {tool.description ? ` · ${tool.description}` : ''}
@@ -830,12 +834,12 @@ export function ServersScreen() {
 
                       {srv.resources.length > 0 && (
                         <div>
-                          <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
+                          <h3 className="text-xs font-semibold text-[var(--hub-muted)] mb-1.5">
                             Resources ({srv.resources.length})
                           </h3>
                           <div className="space-y-1">
                             {srv.resources.map((r) => (
-                              <div key={r.uri} className="text-xs text-slate-600 dark:text-slate-300 font-mono">
+                              <div key={r.uri} className="text-xs text-[var(--hub-ink)] font-mono">
                                 {r.name} · {r.uri}
                               </div>
                             ))}
@@ -845,12 +849,12 @@ export function ServersScreen() {
 
                       {srv.prompts.length > 0 && (
                         <div>
-                          <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
+                          <h3 className="text-xs font-semibold text-[var(--hub-muted)] mb-1.5">
                             Prompts ({srv.prompts.length})
                           </h3>
                           <div className="space-y-1">
                             {srv.prompts.map((p) => (
-                              <div key={p.name} className="text-xs text-slate-600 dark:text-slate-300">
+                              <div key={p.name} className="text-xs text-[var(--hub-ink)]">
                                 <span className="font-mono font-medium">{p.name}</span>
                                 {p.description ? ` · ${p.description}` : ''}
                               </div>
@@ -881,7 +885,7 @@ export function ServersScreen() {
           )}
 
           <div>
-            <label htmlFor="srv-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            <label htmlFor="srv-name" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
               Server Name
             </label>
             <input
@@ -891,12 +895,12 @@ export function ServersScreen() {
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. GitHub MCP"
               required
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
             />
           </div>
 
           <div>
-            <label htmlFor="srv-url" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            <label htmlFor="srv-url" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
               Server Endpoint URL
             </label>
             <input
@@ -906,20 +910,20 @@ export function ServersScreen() {
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://mcp.example.com/mcp"
               required
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-white"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm font-mono text-[var(--hub-ink)]"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="srv-auth" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="srv-auth" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                 Authentication
               </label>
               <select
                 id="srv-auth"
                 value={authType}
                 onChange={(e) => setAuthType(e.target.value as AuthType)}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
               >
                 {Object.entries(AUTH_LABELS).map(([val, label]) => (
                   <option key={val} value={val}>
@@ -930,14 +934,14 @@ export function ServersScreen() {
             </div>
 
             <div>
-              <label htmlFor="srv-transport" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="srv-transport" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                 Transport
               </label>
               <select
                 id="srv-transport"
                 value={transport}
                 onChange={(e) => setTransport(e.target.value as 'auto' | 'streamable_http' | 'sse')}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
               >
                 <option value="auto">Streamable HTTP (SSE fallback)</option>
                 <option value="streamable_http">Streamable HTTP only</option>
@@ -948,7 +952,7 @@ export function ServersScreen() {
 
           {authType === 'bearer' && (
             <div>
-              <label htmlFor="srv-bearer" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="srv-bearer" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                 API Key / Bearer Token
               </label>
               <input
@@ -957,7 +961,7 @@ export function ServersScreen() {
                 value={bearerToken}
                 onChange={(e) => setBearerToken(e.target.value)}
                 placeholder="Paste static bearer token"
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-white"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm font-mono text-[var(--hub-ink)]"
               />
             </div>
           )}
@@ -965,7 +969,7 @@ export function ServersScreen() {
           {authType === 'basic' && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="srv-buser" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="srv-buser" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                   Username
                 </label>
                 <input
@@ -973,11 +977,11 @@ export function ServersScreen() {
                   type="text"
                   value={basicUser}
                   onChange={(e) => setBasicUser(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
                 />
               </div>
               <div>
-                <label htmlFor="srv-bpass" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="srv-bpass" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                   Password
                 </label>
                 <input
@@ -985,7 +989,7 @@ export function ServersScreen() {
                   type="password"
                   value={basicPass}
                   onChange={(e) => setBasicPass(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
                 />
               </div>
             </div>
@@ -994,13 +998,13 @@ export function ServersScreen() {
           {authType === 'custom_headers' && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                <span className="text-xs font-medium text-[var(--hub-muted)]">
                   Custom Request Headers
                 </span>
                 <button
                   type="button"
                   onClick={() => setHeaderRows((r) => [...r, { key: '', value: '' }])}
-                  className="text-xs font-medium text-blue-600 dark:text-blue-400"
+                  className="text-xs font-semibold text-[var(--m3-primary)]"
                 >
                   + Add header
                 </button>
@@ -1016,7 +1020,7 @@ export function ServersScreen() {
                         prev.map((item, i) => (i === idx ? { ...item, key: e.target.value } : item))
                       )
                     }
-                    className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
+                    className="min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-xs font-mono text-[var(--hub-ink)]"
                   />
                   <input
                     type="password"
@@ -1027,7 +1031,7 @@ export function ServersScreen() {
                         prev.map((item, i) => (i === idx ? { ...item, value: e.target.value } : item))
                       )
                     }
-                    className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
+                    className="min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-xs font-mono text-[var(--hub-ink)]"
                   />
                 </div>
               ))}
@@ -1035,9 +1039,9 @@ export function ServersScreen() {
           )}
 
           {(authType === 'oauth_pkce' || authType === 'oauth_client_credentials') && (
-            <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 bg-slate-50 dark:bg-slate-950/60">
+            <div className="space-y-3 rounded-2xl border border-[var(--m3-outline)] p-3.5 bg-[var(--m3-surface)]/70">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-[var(--hub-ink)] inline-flex items-center gap-1.5">
                   <KeyRound className="w-3.5 h-3.5" />
                   OAuth 2.1 Configuration
                 </span>
@@ -1045,7 +1049,7 @@ export function ServersScreen() {
                   type="button"
                   disabled={oauthBusy}
                   onClick={handleDiscoverOAuth}
-                  className="min-h-[36px] px-3 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium"
+                  className="workspace-secondary !min-h-[36px]"
                 >
                   {oauthBusy ? 'Discovering...' : 'Auto-Discover (RFC 8414)'}
                 </button>
@@ -1057,7 +1061,7 @@ export function ServersScreen() {
                   placeholder="Authorization Endpoint (https://...)"
                   value={oauthAuthEp}
                   onChange={(e) => setOauthAuthEp(e.target.value)}
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] text-xs font-mono text-[var(--hub-ink)]"
                 />
               )}
               <input
@@ -1065,7 +1069,7 @@ export function ServersScreen() {
                 placeholder="Token Endpoint (https://...)"
                 value={oauthTokenEp}
                 onChange={(e) => setOauthTokenEp(e.target.value)}
-                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] text-xs font-mono text-[var(--hub-ink)]"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -1073,14 +1077,14 @@ export function ServersScreen() {
                   placeholder="Client ID"
                   value={oauthClientId}
                   onChange={(e) => setOauthClientId(e.target.value)}
-                  className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                  className="min-h-[42px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] text-xs font-mono text-[var(--hub-ink)]"
                 />
                 <input
                   type="password"
                   placeholder={authType === 'oauth_pkce' ? 'Client Secret (optional)' : 'Client Secret'}
                   value={oauthClientSecret}
                   onChange={(e) => setOauthClientSecret(e.target.value)}
-                  className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                  className="min-h-[42px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] text-xs font-mono text-[var(--hub-ink)]"
                 />
               </div>
               <input
@@ -1088,7 +1092,7 @@ export function ServersScreen() {
                 placeholder="Scopes (e.g. mcp:tools offline_access)"
                 value={oauthScopes}
                 onChange={(e) => setOauthScopes(e.target.value)}
-                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] text-xs font-mono text-[var(--hub-ink)]"
               />
 
               {authType === 'oauth_pkce' && (
@@ -1096,7 +1100,11 @@ export function ServersScreen() {
                   <button
                     type="button"
                     onClick={handleStartPkceFlow}
-                    className="w-full min-h-[42px] rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold"
+                    style={{
+                      backgroundColor: 'var(--m3-primary-container)',
+                      color: 'var(--m3-on-primary-container)',
+                    }}
+                    className="w-full min-h-[42px] rounded-xl text-xs font-semibold"
                   >
                     Generate PKCE Authorization URL
                   </button>
@@ -1106,7 +1114,7 @@ export function ServersScreen() {
                         href={pendingPkce.authUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="block underline text-blue-600 dark:text-blue-400 break-all"
+                        className="block underline text-[var(--m3-primary)] break-all"
                       >
                         Open OAuth Consent Page
                       </a>
@@ -1116,12 +1124,12 @@ export function ServersScreen() {
                           placeholder="Paste returned authorization code"
                           value={authCodeInput}
                           onChange={(e) => setAuthCodeInput(e.target.value)}
-                          className="flex-1 min-h-[40px] px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                          className="flex-1 min-h-[40px] px-2.5 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] font-mono"
                         />
                         <button
                           type="button"
                           onClick={handleExchangePkceCode}
-                          className="min-h-[40px] px-3 rounded-xl bg-blue-600 text-white font-medium"
+                          className="hub-btn-primary !min-h-[40px] !px-4 !text-xs"
                         >
                           Exchange
                         </button>
@@ -1138,14 +1146,7 @@ export function ServersScreen() {
             </div>
           )}
 
-          <button
-            type="submit"
-            style={{
-              backgroundColor: 'var(--m3-primary)',
-              color: 'var(--m3-on-primary)',
-            }}
-            className="w-full min-h-[48px] rounded-full text-sm font-semibold transition-opacity hover:opacity-90"
-          >
+          <button type="submit" className="hub-btn-primary w-full !min-h-[48px]">
             {editingServerId ? 'Save & Test Connection' : 'Add & Connect Server'}
           </button>
         </form>
@@ -1168,7 +1169,7 @@ export function ServersScreen() {
         subtitle='Paste standard Claude Desktop / Cursor { "mcpServers": { ... } } or single-server JSON'
       >
         <form onSubmit={handleImportJsonSubmit} className="space-y-4">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+          <div className="rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] px-3 py-2 text-[11px] text-[var(--hub-muted)] leading-relaxed">
             Remote <span className="font-mono">https://</span> Streamable HTTP and SSE entries import with Bearer &amp; custom headers automatically. Deep-link installs (<span className="font-mono">?mcphub_add=https://...</span>) are also supported.
           </div>
           {jsonImportError && (
@@ -1177,7 +1178,7 @@ export function ServersScreen() {
             </div>
           )}
           <div>
-            <label htmlFor="mcp-json-input" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            <label htmlFor="mcp-json-input" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
               MCP Servers JSON
             </label>
             <textarea
@@ -1188,19 +1189,15 @@ export function ServersScreen() {
               onChange={(e) => setJsonImportText(e.target.value)}
               placeholder={`{\n  "mcpServers": {\n    "notion": {\n      "url": "https://mcp.notion.com/mcp",\n      "headers": { "Authorization": "Bearer ntn_..." }\n    }\n  }\n}`}
               required
-              className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
+              className="w-full p-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-xs font-mono text-[var(--hub-ink)]"
             />
           </div>
           <button
             type="submit"
             data-testid="mcp-json-submit-btn"
-            style={{
-              backgroundColor: 'var(--m3-primary)',
-              color: 'var(--m3-on-primary)',
-            }}
-            className="w-full min-h-[48px] rounded-full text-sm font-semibold transition-opacity hover:opacity-90"
+            className="hub-btn-primary w-full !min-h-[48px]"
           >
-            Import & Connect Servers
+            Import &amp; Connect Servers
           </button>
         </form>
       </BottomSheet>

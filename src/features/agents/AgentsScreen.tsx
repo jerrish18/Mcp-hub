@@ -31,6 +31,7 @@ import {
 } from '../../types';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { M3Switch } from '../../ui/M3Switch';
+import { OverflowMenu } from '../../ui/OverflowMenu';
 import { triggerHaptic } from '../../utils/haptics';
 import { cardStaggerContainer, cardStaggerItem } from '../../utils/motion';
 
@@ -42,9 +43,9 @@ const AGENT_ICONS: Record<string, typeof Bot> = {
 };
 
 const MODE_LABELS: Record<ChatMode, { label: string; Icon: typeof Briefcase }> = {
-  coding: { label: 'Coding', Icon: Briefcase },
+  coding: { label: 'Code', Icon: Terminal },
   general: { label: 'General', Icon: MessageCircle },
-  professional: { label: 'MCP Pro', Icon: Briefcase },
+  professional: { label: 'Pro', Icon: Briefcase },
   study: { label: 'Study', Icon: BookOpen },
 };
 
@@ -65,7 +66,11 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
   } = useHubStore();
 
   const providerKeys = useHubStore((state) => state.providerKeys);
-  const allModels = getAvailableModels(providerKeys, dynamicModels, settings.manualModelOverrides ?? []);
+  const allModels = getAvailableModels(
+    providerKeys,
+    dynamicModels,
+    settings.manualModelOverrides ?? []
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | ChatMode>('all');
@@ -77,7 +82,9 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
   const [icon, setIcon] = useState('bot');
   const [description, setDescription] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
-  const [defaultModelId, setDefaultModelId] = useState(allModels[0]?.id ?? 'gemini-4-hydrogen');
+  const [defaultModelId, setDefaultModelId] = useState(
+    allModels[0]?.id ?? 'gemini-4-hydrogen'
+  );
   const [defaultEffort, setDefaultEffort] = useState<EffortLevel>('medium');
   const [defaultChatMode, setDefaultChatMode] = useState<ChatMode>('professional');
   const [studyInstructions, setStudyInstructions] = useState('');
@@ -231,18 +238,13 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
   };
 
   return (
-    <div
-      style={{ backgroundColor: 'var(--m3-surface)' }}
-      className="workspace-scroll"
-    >
+    <div className="workspace-scroll">
       <div className="workspace-content agents-content">
         <div className="workspace-page-heading">
           <div>
-            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-              Agents
-            </h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Create assistants with tailored instructions and tool access.
+            <h1>Agents</h1>
+            <p className="text-sm">
+              Assistants with tailored system instructions, workspace modes, and MCP scopes.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -253,45 +255,29 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                 setImportError('');
                 setImportOpen(true);
               }}
-              style={{
-                backgroundColor: 'var(--m3-surface-container-high)',
-                borderColor: 'var(--m3-outline)',
-              }}
-              className="min-h-[44px] px-3.5 py-2 rounded-full border text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90"
+              className="workspace-secondary inline-flex items-center justify-center gap-1.5"
             >
               <Upload className="w-4 h-4" />
               <span>Import JSON</span>
             </button>
-            <button
-              type="button"
-              onClick={openCreate}
-              style={{
-                backgroundColor: 'var(--m3-primary)',
-                color: 'var(--m3-on-primary)',
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-opacity hover:opacity-90"
-            >
+            <button type="button" onClick={openCreate} className="hub-btn-primary">
               <Plus className="w-4 h-4" />
               <span>New Agent</span>
             </button>
           </div>
         </div>
 
-        {/* Search + Chat Mode Filter Bar */}
+        {/* Search + Calm Mode Filter */}
         <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center justify-between">
           <div className="relative flex-1 max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[var(--hub-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search agents..."
               aria-label="Search agents"
-              style={{
-                backgroundColor: 'var(--m3-surface-container)',
-                borderColor: 'var(--m3-outline)',
-              }}
-              className="w-full min-h-[42px] pl-10 pr-3.5 rounded-full border text-sm text-slate-900 dark:text-white placeholder:text-slate-400"
+              className="w-full min-h-[42px] pl-10 pr-3.5 rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] text-sm text-[var(--hub-ink)] placeholder:text-[var(--hub-muted)]"
             />
           </div>
 
@@ -303,9 +289,10 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
             {(
               [
                 { id: 'all', label: `All (${agents.length})` },
-                { id: 'professional', label: 'MCP Pro' },
+                { id: 'professional', label: 'Pro' },
                 { id: 'study', label: 'Study' },
                 { id: 'general', label: 'General' },
+                { id: 'coding', label: 'Code' },
               ] as const
             ).map(({ id, label }) => {
               const active = modeFilter === id;
@@ -326,7 +313,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                           borderColor: 'var(--m3-outline)',
                         }
                   }
-                  className="min-h-[38px] px-3.5 rounded-full border text-xs font-semibold whitespace-nowrap transition-colors"
+                  className="min-h-[38px] px-3.5 rounded-full border text-xs font-semibold whitespace-nowrap text-[var(--hub-ink)] transition-colors"
                 >
                   {label}
                 </button>
@@ -336,13 +323,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
         </div>
 
         {filteredAgents.length === 0 ? (
-          <div
-            style={{
-              backgroundColor: 'var(--m3-surface-container)',
-              borderColor: 'var(--m3-outline)',
-            }}
-            className="workspace-card border p-8 text-center text-sm text-slate-500 dark:text-slate-400"
-          >
+          <div className="hub-glass-card p-8 text-center text-sm text-[var(--hub-muted)]">
             No agents match your search or filter.
           </div>
         ) : (
@@ -373,29 +354,19 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                   key={agent.id}
                   variants={cardStaggerItem}
                   data-testid="agent-card"
-                  style={{
-                    backgroundColor: 'var(--m3-surface-container)',
-                    borderColor: 'var(--m3-outline)',
-                  }}
-                  className="workspace-card border p-4 flex flex-col justify-between gap-4"
+                  className="hub-glass-card p-4 flex flex-col justify-between gap-4"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          style={{
-                            backgroundColor: 'var(--m3-primary-container)',
-                            color: 'var(--m3-on-primary-container)',
-                          }}
-                          className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
-                        >
-                          <Icon className="w-5 h-5" />
+                        <span className="hub-medallion">
+                          <Icon className="w-4 h-4" />
                         </span>
                         <div className="min-w-0">
-                          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white truncate">
+                          <h2 className="font-display text-base font-semibold text-[var(--hub-ink)] truncate">
                             {agent.name}
                           </h2>
-                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-xs text-[var(--hub-muted)] truncate">
                             {agent.isBuiltIn ? 'Built-in' : 'Custom'}
                             <span aria-hidden="true"> · </span>
                             <span className="capitalize">{agent.defaultEffort} effort</span>
@@ -403,24 +374,18 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                         </div>
                       </div>
 
-                      <span
-                        style={{
-                          backgroundColor: 'var(--m3-surface-container-high)',
-                          borderColor: 'var(--m3-outline)',
-                        }}
-                        className="px-2.5 py-1 rounded-full border text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0"
-                      >
-                        <ModeIcon className="w-3 h-3" />
+                      <span className="px-2.5 py-1 rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-[11px] font-semibold text-[var(--hub-ink)] inline-flex items-center gap-1 shrink-0">
+                        <ModeIcon className="w-3 h-3 text-[var(--m3-primary)]" />
                         <span>{modeMeta.label}</span>
                       </span>
                     </div>
 
-                    <p className="text-sm text-slate-600 dark:text-slate-300 line-clamp-2">
+                    <p className="text-sm text-[var(--hub-muted)] line-clamp-2">
                       {agent.description || agent.systemPrompt}
                     </p>
 
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                      <span className="truncate max-w-[200px] font-medium text-slate-700 dark:text-slate-300">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--hub-muted)]">
+                      <span className="truncate max-w-[200px] font-medium text-[var(--hub-ink)]">
                         {modelLabel}
                       </span>
                       <span aria-hidden="true">·</span>
@@ -431,7 +396,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-200/60 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--m3-outline)]/65">
                     <button
                       type="button"
                       onClick={() => {
@@ -448,47 +413,69 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                       <span>Start Chat</span>
                     </button>
 
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleExportAgentJson(agent)}
-                        aria-label={`Export ${agent.name} as JSON`}
-                        title="Export Agent JSON"
-                        data-testid={`export-agent-${agent.id}`}
-                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        <Download className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          duplicateAgent(agent.id);
-                          triggerHaptic(settings.hapticsEnabled, 'light');
-                        }}
-                        aria-label={`Duplicate ${agent.name}`}
-                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        <Copy className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEdit(agent)}
-                        aria-label={`Edit ${agent.name}`}
-                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      {!agent.isBuiltIn && (
-                        <button
-                          type="button"
-                          onClick={() => { if (window.confirm(`Delete the agent “${agent.name}”?`)) deleteAgent(agent.id); }}
-                          aria-label={`Delete ${agent.name}`}
-                          className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                    <OverflowMenu label={`Actions for ${agent.name}`}>
+                      {(close) => (
+                        <div className="space-y-0.5">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid={`export-agent-${agent.id}`}
+                            onClick={() => {
+                              close();
+                              handleExportAgentJson(agent);
+                            }}
+                            className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                          >
+                            <Download className="w-4 h-4 text-[var(--hub-muted)]" />
+                            <span>Export JSON</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              close();
+                              duplicateAgent(agent.id);
+                              triggerHaptic(settings.hapticsEnabled, 'light');
+                            }}
+                            className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                          >
+                            <Copy className="w-4 h-4 text-[var(--hub-muted)]" />
+                            <span>Duplicate</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              close();
+                              openEdit(agent);
+                            }}
+                            className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container)] flex items-center gap-2.5"
+                          >
+                            <Pencil className="w-4 h-4 text-[var(--hub-muted)]" />
+                            <span>Edit Agent</span>
+                          </button>
+
+                          {!agent.isBuiltIn && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                close();
+                                if (window.confirm(`Delete the agent “${agent.name}”?`)) {
+                                  deleteAgent(agent.id);
+                                }
+                              }}
+                              className="w-full min-h-[40px] px-3 rounded-xl text-left text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 flex items-center gap-2.5"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                              <span>Delete Agent</span>
+                            </button>
+                          )}
+                        </div>
                       )}
-                    </div>
+                    </OverflowMenu>
                   </div>
                 </motion.div>
               );
@@ -512,7 +499,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
-              <label htmlFor="ag-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="ag-name" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                 Name
               </label>
               <input
@@ -522,19 +509,19 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                 onChange={(e) => setName(e.target.value)}
                 required
                 placeholder="e.g. Exam Coach or Repo Operator"
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
               />
             </div>
 
             <div>
-              <label htmlFor="ag-icon" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="ag-icon" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                 Icon
               </label>
               <select
                 id="ag-icon"
                 value={icon}
                 onChange={(e) => setIcon(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
               >
                 <option value="bot">Bot</option>
                 <option value="compass">Compass</option>
@@ -545,7 +532,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
           </div>
 
           <div>
-            <label htmlFor="ag-desc" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            <label htmlFor="ag-desc" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
               Short Description
             </label>
             <input
@@ -554,16 +541,16 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="What this agent specializes in"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
             />
           </div>
 
           {/* Default Chat Mode */}
           <div>
-            <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <span className="block text-xs font-medium text-[var(--hub-muted)] mb-1.5">
               Default Chat Mode
             </span>
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-2xl bg-[var(--m3-surface)] border border-[var(--m3-outline)]">
               {(['general', 'professional', 'study', 'coding'] as ChatMode[]).map((m) => {
                 const active = defaultChatMode === m;
                 return (
@@ -579,11 +566,17 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                           }
                         : undefined
                     }
-                    className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors ${
-                      active ? 'shadow-xs' : 'text-slate-600 dark:text-slate-400'
+                    className={`min-h-[38px] rounded-xl text-xs font-semibold transition-colors ${
+                      active ? 'shadow-xs' : 'text-[var(--hub-muted)]'
                     }`}
                   >
-                    {m === 'professional' ? 'Professional (MCP)' : m === 'study' ? 'Study Session' : m === 'coding' ? 'Coding' : 'General'}
+                    {m === 'professional'
+                      ? 'Pro (MCP)'
+                      : m === 'study'
+                        ? 'Study'
+                        : m === 'coding'
+                          ? 'Code'
+                          : 'General'}
                   </button>
                 );
               })}
@@ -591,22 +584,20 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
           </div>
 
           {defaultChatMode === 'study' && (
-            <div className="space-y-2 rounded-2xl border border-slate-200 dark:border-slate-800 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="ag-study-instr"
-                  className="text-xs font-semibold text-slate-800 dark:text-slate-200"
-                >
-                  Default Study Response Instructions
-                </label>
-              </div>
+            <div className="space-y-2 rounded-2xl border border-[var(--m3-outline)] p-3">
+              <label
+                htmlFor="ag-study-instr"
+                className="text-xs font-semibold text-[var(--hub-ink)] block"
+              >
+                Default Study Response Instructions
+              </label>
               <div className="flex flex-wrap gap-1.5">
                 {STUDY_INSTRUCTION_PRESETS.map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() => setStudyInstructions(p.instructions)}
-                    className="px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="px-2.5 py-1 rounded-full border border-[var(--m3-outline)] text-[11px] font-medium text-[var(--hub-muted)] hover:text-[var(--hub-ink)] hover:bg-[var(--m3-surface-container-high)]"
                   >
                     {p.label}
                   </button>
@@ -618,13 +609,13 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                 value={studyInstructions}
                 onChange={(e) => setStudyInstructions(e.target.value)}
                 placeholder="Structure rules this Study agent follows automatically..."
-                className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+                className="w-full p-2.5 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-xs text-[var(--hub-ink)]"
               />
             </div>
           )}
 
           <div>
-            <label htmlFor="ag-prompt" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            <label htmlFor="ag-prompt" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
               System Prompt
             </label>
             <textarea
@@ -633,20 +624,20 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
               value={systemPrompt}
               onChange={(e) => setSystemPrompt(e.target.value)}
               required
-              className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+              className="w-full p-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="ag-model" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="ag-model" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                 Default Model
               </label>
               <select
                 id="ag-model"
                 value={defaultModelId}
                 onChange={(e) => setDefaultModelId(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
               >
                 {allModels.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -657,14 +648,14 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
             </div>
 
             <div>
-              <label htmlFor="ag-effort" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="ag-effort" className="block text-xs font-medium text-[var(--hub-muted)] mb-1">
                 Default Effort
               </label>
               <select
                 id="ag-effort"
                 value={defaultEffort}
                 onChange={(e) => setDefaultEffort(e.target.value as EffortLevel)}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-sm text-[var(--hub-ink)]"
               >
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
@@ -674,8 +665,8 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
           </div>
 
           {/* Granular MCP Server & Tool Permissions */}
-          <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5">
-            <div className="flex items-center justify-between gap-2 text-sm font-medium text-slate-900 dark:text-white">
+          <div className="space-y-3 rounded-2xl border border-[var(--m3-outline)] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-sm font-medium text-[var(--hub-ink)]">
               <span>Allow all connected MCP servers</span>
               <M3Switch
                 checked={allServersAllowed}
@@ -684,7 +675,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
               />
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-sm font-medium text-slate-900 dark:text-white pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-between gap-2 text-sm font-medium text-[var(--hub-ink)] pt-2 border-t border-[var(--m3-outline)]/65">
               <span>Allow all tools on allowed servers</span>
               <M3Switch
                 checked={allToolsAllowed}
@@ -694,17 +685,17 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
             </div>
 
             {(!allServersAllowed || !allToolsAllowed) && (
-              <div className="pt-2 space-y-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="pt-2 space-y-2 border-t border-[var(--m3-outline)]/65">
                 {servers.map((srv) => {
                   const serverChecked = allServersAllowed || selectedServerIds.includes(srv.id);
                   const isExpanded = expandedServerId === srv.id;
                   return (
                     <div
                       key={srv.id}
-                      className="rounded-xl border border-slate-200/70 dark:border-slate-800 p-2.5 space-y-2"
+                      className="rounded-xl border border-[var(--m3-outline)] p-2.5 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <label className="flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200">
+                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--hub-ink)]">
                           {!allServersAllowed && (
                             <input
                               type="checkbox"
@@ -716,11 +707,11 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                                     : prev.filter((id) => id !== srv.id)
                                 );
                               }}
-                              className="w-4 h-4 accent-blue-600"
+                              className="w-4 h-4 accent-[var(--m3-primary)]"
                             />
                           )}
                           <span>{srv.name}</span>
-                          <span className="text-[11px] text-slate-400">
+                          <span className="text-[11px] text-[var(--hub-muted)]">
                             ({srv.tools.length} tools)
                           </span>
                         </label>
@@ -732,7 +723,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                               setExpandedServerId((prev) => (prev === srv.id ? null : srv.id))
                             }
                             aria-expanded={isExpanded}
-                            className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 inline-flex items-center gap-0.5"
+                            className="text-[11px] font-semibold text-[var(--m3-primary)] inline-flex items-center gap-0.5"
                           >
                             {isExpanded ? (
                               <ChevronDown className="w-3.5 h-3.5" />
@@ -745,26 +736,28 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                       </div>
 
                       {!allToolsAllowed && isExpanded && srv.tools.length > 0 && (
-                        <div className="pl-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                        <div className="pl-2 pt-1.5 border-t border-[var(--m3-outline)]/65 space-y-1.5">
                           <div className="flex items-center gap-2 text-[11px]">
                             <button
                               type="button"
                               onClick={() => {
                                 const names = srv.tools.map((t) => t.name);
-                                setSelectedToolNames((prev) => Array.from(new Set([...prev, ...names])));
+                                setSelectedToolNames((prev) =>
+                                  Array.from(new Set([...prev, ...names]))
+                                );
                               }}
-                              className="text-blue-600 dark:text-blue-400 hover:underline"
+                              className="text-[var(--m3-primary)] hover:underline"
                             >
                               Select all
                             </button>
-                            <span className="text-slate-400">·</span>
+                            <span className="text-[var(--hub-muted)]">·</span>
                             <button
                               type="button"
                               onClick={() => {
                                 const names = new Set(srv.tools.map((t) => t.name));
                                 setSelectedToolNames((prev) => prev.filter((n) => !names.has(n)));
                               }}
-                              className="text-slate-500 hover:underline"
+                              className="text-[var(--hub-muted)] hover:underline"
                             >
                               Clear
                             </button>
@@ -776,16 +769,18 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                               return (
                                 <div
                                   key={tool.name}
-                                  className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300"
+                                  className="flex items-center justify-between gap-2 text-xs text-[var(--hub-ink)]"
                                 >
                                   <label className="flex items-center gap-2 min-w-0">
                                     <input
                                       type="checkbox"
                                       checked={selectedToolNames.includes(tool.name)}
                                       onChange={() => toggleToolName(tool.name)}
-                                      className="w-3.5 h-3.5 accent-blue-600 shrink-0"
+                                      className="w-3.5 h-3.5 accent-[var(--m3-primary)] shrink-0"
                                     />
-                                    <span className="font-mono text-[11px] truncate">{tool.name}</span>
+                                    <span className="font-mono text-[11px] truncate">
+                                      {tool.name}
+                                    </span>
                                   </label>
                                   <select
                                     aria-label={`Policy for ${tool.name}`}
@@ -799,7 +794,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                                         return next;
                                       });
                                     }}
-                                    className="px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] text-slate-700 dark:text-slate-200 shrink-0"
+                                    className="px-2 py-0.5 rounded-lg border border-[var(--m3-outline)] bg-[var(--m3-surface)] text-[11px] text-[var(--hub-ink)] shrink-0"
                                   >
                                     <option value="">Default</option>
                                     <option value="allow">Allow</option>
@@ -819,14 +814,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
             )}
           </div>
 
-          <button
-            type="submit"
-            style={{
-              backgroundColor: 'var(--m3-primary)',
-              color: 'var(--m3-on-primary)',
-            }}
-            className="w-full min-h-[48px] rounded-full text-sm font-semibold transition-opacity hover:opacity-90"
-          >
+          <button type="submit" className="hub-btn-primary w-full !min-h-[48px]">
             Save Agent
           </button>
         </form>
@@ -848,7 +836,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
           <div>
             <label
               htmlFor="agent-json-file"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              className="block text-xs font-medium text-[var(--hub-muted)] mb-1.5"
             >
               Load from .json file
             </label>
@@ -864,14 +852,14 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
                   setImportError('');
                 });
               }}
-              className="block w-full text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 dark:file:bg-blue-950 dark:file:text-blue-200"
+              className="block w-full text-xs text-[var(--hub-muted)] file:mr-3 file:py-2 file:px-3 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-[var(--m3-primary-container)] file:text-[var(--m3-on-primary-container)]"
             />
           </div>
 
           <div>
             <label
               htmlFor="agent-json-paste"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              className="block text-xs font-medium text-[var(--hub-muted)] mb-1"
             >
               Agent JSON Payload
             </label>
@@ -882,7 +870,7 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
               value={importJsonText}
               onChange={(e) => setImportJsonText(e.target.value)}
               placeholder='{"name":"SQL Reviewer","systemPrompt":"Review queries safely.","defaultModelId":"demo-sandbox","defaultChatMode":"professional"}'
-              className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-white"
+              className="w-full p-3 rounded-xl border border-[var(--m3-outline)] bg-[var(--m3-surface)] font-mono text-xs text-[var(--hub-ink)]"
               required
             />
           </div>
@@ -890,13 +878,9 @@ export function AgentsScreen({ onOpenChat }: AgentsScreenProps) {
           <button
             type="submit"
             data-testid="agent-import-submit-btn"
-            style={{
-              backgroundColor: 'var(--m3-primary)',
-              color: 'var(--m3-on-primary)',
-            }}
-            className="w-full min-h-[48px] rounded-full text-sm font-semibold transition-opacity hover:opacity-90"
+            className="hub-btn-primary w-full !min-h-[48px]"
           >
-            Validate & Import Agent
+            Validate &amp; Import Agent
           </button>
         </form>
       </BottomSheet>

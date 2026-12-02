@@ -135,11 +135,7 @@ export function CodingPlanCard({
     <section
       aria-label="Coding architecture plan"
       data-testid="coding-plan-card"
-      style={{
-        backgroundColor: 'var(--m3-surface-container)',
-        borderColor: 'var(--m3-outline)',
-      }}
-      className="hub-plan w-full border p-4 space-y-4"
+      className="hub-plan hub-glass-card w-full p-4 space-y-4"
     >
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">

@@ -6,6 +6,7 @@ import {
   getDocs,
   query,
   serverTimestamp,
+  setDoc,
   where,
   writeBatch,
   type DocumentReference,
@@ -577,7 +578,7 @@ export async function pushRemoteWorkspace(
         item.onCommitted();
       }
     } catch (err) {
-      // Self-heal stale baseline mismatches (e.g. remote doc deleted -> update fails rules, or doc already exists -> create fails rules)
+      // Self-heal stale baseline mismatches or legacy remote document schemas
       try {
         const retryBatch = writeBatch(db);
         const healedItems: BatchWriteItem[] = [];
@@ -595,8 +596,29 @@ export async function pushRemoteWorkspace(
           item.onCommitted();
         }
       } catch (retryErr) {
-        hydratedUids.delete(uid);
-        handleFirestoreError(retryErr ?? err, OperationType.WRITE, `users/${uid}/workspace_batch`);
+        // Fallback per-document: if an existing doc has legacy/missing fields (e.g. missing createdAt or extra legacy keys),
+        // recreate it cleanly as the verified owner so one legacy doc cannot block the whole workspace batch.
+        try {
+          for (const item of chunk) {
+            const snap = await getDoc(item.ref).catch(() => null);
+            if (snap && snap.exists()) {
+              try {
+                const singleBatch = writeBatch(db);
+                singleBatch.update(item.ref, item.updateData);
+                await singleBatch.commit();
+              } catch {
+                await deleteDoc(item.ref);
+                await setDoc(item.ref, item.createData);
+              }
+            } else {
+              await setDoc(item.ref, item.createData);
+            }
+            item.onCommitted();
+          }
+        } catch (finalErr) {
+          hydratedUids.delete(uid);
+          handleFirestoreError(finalErr ?? retryErr ?? err, OperationType.WRITE, `users/${uid}/workspace_batch`);
+        }
       }
     }
   }

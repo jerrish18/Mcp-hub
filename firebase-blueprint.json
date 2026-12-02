@@ -94,7 +94,7 @@
         },
         "settings": {
           "type": "object",
-          "description": "Sanitized application settings map (including codeOrchestration and manualModelOverrides)"
+          "description": "Sanitized application settings map (including codeOrchestration with optional executionStyle, preferredRoutes, and manualModelOverrides)"
         },
         "agents": {
           "type": "array",

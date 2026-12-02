@@ -82,7 +82,7 @@ export function CodeOrchestrationBar({
       aria-label="Code orchestration controls"
       data-testid="code-orchestration-bar"
       style={{
-        backgroundColor: 'var(--m3-surface-container)',
+        backgroundColor: 'var(--hub-surface-glass)',
         borderColor: 'var(--m3-outline)',
       }}
       className="shrink-0 border-b px-3 sm:px-5 py-1.5 space-y-1.5"

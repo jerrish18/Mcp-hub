@@ -11,7 +11,14 @@ interface BottomSheetProps {
   docked?: boolean;
 }
 
-export function BottomSheet({ open, onClose, title, subtitle, children, docked = false }: BottomSheetProps) {
+export function BottomSheet({
+  open,
+  onClose,
+  title,
+  subtitle,
+  children,
+  docked = false,
+}: BottomSheetProps) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -29,13 +36,24 @@ export function BottomSheet({ open, onClose, title, subtitle, children, docked =
 
   const content = (
     <>
+      {!docked && (
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0" aria-hidden="true">
+          <span className="w-9 h-1 rounded-full bg-[var(--m3-outline)]" />
+        </div>
+      )}
       <header className="hub-sheet-header">
         <div className="min-w-0">
           <h2 id={titleId}>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
         {onClose && (
-          <button ref={closeRef} type="button" className="workspace-icon-button" onClick={onClose} aria-label={`Close ${title}`}>
+          <button
+            ref={closeRef}
+            type="button"
+            className="workspace-icon-button"
+            onClick={onClose}
+            aria-label={`Close ${title}`}
+          >
             <X size={18} aria-hidden="true" />
           </button>
         )}
@@ -46,13 +64,21 @@ export function BottomSheet({ open, onClose, title, subtitle, children, docked =
 
   if (docked) {
     return (
-      <aside className="hub-sheet hub-sheet--docked" aria-labelledby={titleId} onKeyDown={event => {
-        if (event.key === 'Escape' && !event.defaultPrevented) onClose?.();
-      }}>
+      <aside
+        className="hub-sheet hub-sheet--docked"
+        aria-labelledby={titleId}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !event.defaultPrevented) onClose?.();
+        }}
+      >
         {content}
       </aside>
     );
   }
 
-  return <HubDialog className="hub-sheet" labelledBy={titleId} onClose={onClose}>{content}</HubDialog>;
+  return (
+    <HubDialog className="hub-sheet" labelledBy={titleId} onClose={onClose}>
+      {content}
+    </HubDialog>
+  );
 }

@@ -38,7 +38,7 @@ export function HistoryListContent({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats..."
+            placeholder="Search…"
             aria-label="Search chat history"
             style={{
               backgroundColor: 'var(--m3-surface)',
@@ -140,7 +140,7 @@ export function HistoryListContent({
                       <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                         {conv.title}
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
                         {conv.messages.length} msgs · {new Date(conv.updatedAt).toLocaleDateString()}
                       </div>
                       {excerpts.get(conv.id) && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{excerpts.get(conv.id)}</p>}
@@ -153,17 +153,17 @@ export function HistoryListContent({
                           setDraftTitle(conv.title);
                         }}
                         aria-label={`Rename ${conv.title}`}
-                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-white"
+                        className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-white"
                       >
-                        <Pencil className="w-4 h-4" />
+                        <Pencil className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => { if (window.confirm(`Delete the conversation “${conv.title}”?`)) void onDelete(conv.id); }}
                         aria-label={`Delete ${conv.title}`}
-                        className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                        className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>

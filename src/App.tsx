@@ -1,7 +1,17 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { MotionConfig } from 'motion/react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
-import { Bot, ChevronRight, Fingerprint, KeyRound, LayoutDashboard, MessageSquare, Server, Settings, UserRound } from 'lucide-react';
+import {
+  Bot,
+  ChevronRight,
+  Fingerprint,
+  KeyRound,
+  LayoutDashboard,
+  MessageSquare,
+  Server,
+  Settings,
+  UserRound,
+} from 'lucide-react';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { OnboardingModal } from './features/onboarding/OnboardingModal';
 import { parseMcpAddDeepLink } from './config/connectors';
@@ -10,8 +20,10 @@ import { startBrowserControlBridge } from './services/control/browserBridge';
 import { useHubStore, type HubTabId } from './store/useHubStore';
 import { CATALOG_TTL } from './services/llm/freeRegistry';
 import { BrandMark } from './ui/BrandMark';
+import { AppLoader } from './ui/Skeleton';
 import { useReducedTransparency } from './ui/appearance';
 import { ErrorBoundary } from './ui/ErrorBoundary';
+import { M3_SPRING, screenTransitionVariants } from './utils/motion';
 import { applyPixelThemeVars } from './utils/theme';
 
 const AgentsScreen = lazy(() => import('./features/agents/AgentsScreen').then(module => ({ default: module.AgentsScreen })));
@@ -19,12 +31,13 @@ const ChatScreen = lazy(() => import('./features/chat/ChatScreen').then(module =
 const DashboardScreen = lazy(() => import('./features/dashboard/DashboardScreen').then(module => ({ default: module.DashboardScreen })));
 const ServersScreen = lazy(() => import('./features/servers/ServersScreen').then(module => ({ default: module.ServersScreen })));
 const SettingsScreen = lazy(() => import('./features/settings/SettingsScreen').then(module => ({ default: module.SettingsScreen })));
-const NAV_TABS: Array<{ id: HubTabId; label: string; Icon: typeof MessageSquare }> = [
-  { id: 'chat', label: 'Workspace', Icon: MessageSquare },
+
+const NAV_TABS: Array<{ id: HubTabId; label: string; Icon: typeof LayoutDashboard }> = [
+  { id: 'dashboard', label: 'Overview', Icon: LayoutDashboard },
+  { id: 'chat', label: 'Chat', Icon: MessageSquare },
   { id: 'servers', label: 'Servers', Icon: Server },
   { id: 'agents', label: 'Agents', Icon: Bot },
   { id: 'settings', label: 'Settings', Icon: Settings },
-  { id: 'dashboard', label: 'Overview', Icon: LayoutDashboard },
 ];
 
 export default function App() {
@@ -183,11 +196,10 @@ export default function App() {
   if (!initialized) {
     return (
       <div
-        style={{ backgroundColor: 'var(--m3-surface)' }}
-        role="status" className="h-dvh flex flex-col gap-3 items-center justify-center text-slate-600 dark:text-slate-300 text-sm"
+        style={{ background: 'var(--hub-ambient-glow), var(--m3-surface)' }}
+        className="h-dvh flex items-center justify-center"
       >
-        <BrandMark />
-        Opening MCP Hub…
+        <AppLoader label="Opening MCP Hub…" />
       </div>
     );
   }
@@ -196,41 +208,25 @@ export default function App() {
     return (
       <ErrorBoundary>
         <div
-          style={{ backgroundColor: 'var(--m3-surface)' }}
+          style={{ background: 'var(--hub-ambient-glow), var(--m3-surface)' }}
           className="h-dvh flex items-center justify-center p-6"
         >
-          <div
-            style={{
-              backgroundColor: 'var(--m3-surface-container)',
-              borderColor: 'var(--m3-outline)',
-            }}
-            className="workspace-card w-full max-w-sm border p-6 text-center space-y-5 shadow-xl"
-          >
-            <div
-              style={{
-                backgroundColor: 'var(--m3-primary-container)',
-                color: 'var(--m3-on-primary-container)',
-              }}
-              className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto"
-            >
-              <Fingerprint className="w-8 h-8" />
+          <div className="hub-glass-card w-full max-w-sm p-6 text-center space-y-5">
+            <div className="hub-medallion w-14 h-14 mx-auto">
+              <Fingerprint className="w-7 h-7" />
             </div>
-            <div className="space-y-1">
-              <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+            <div className="space-y-1.5">
+              <h1 className="font-display text-xl font-bold text-[var(--hub-ink)]">
                 MCP Hub Locked
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[var(--hub-muted)] leading-relaxed">
                 Verify identity to unlock encrypted API keys and MCP servers.
               </p>
             </div>
             <button
               type="button"
               onClick={unlockApp}
-              style={{
-                backgroundColor: 'var(--m3-primary)',
-                color: 'var(--m3-on-primary)',
-              }}
-              className="w-full min-h-[48px] rounded-full text-sm font-semibold transition-opacity hover:opacity-90"
+              className="hub-btn-primary w-full min-h-[48px]"
             >
               Unlock MCP Hub
             </button>
@@ -244,7 +240,7 @@ export default function App() {
     return (
       <ErrorBoundary>
         <div
-          style={{ backgroundColor: 'var(--m3-surface)' }}
+          style={{ background: 'var(--hub-ambient-glow), var(--m3-surface)' }}
           className="h-dvh flex items-center justify-center p-6"
         >
           <form
@@ -264,26 +260,16 @@ export default function App() {
                 setUnlockingVault(false);
               }
             }}
-            style={{
-              backgroundColor: 'var(--m3-surface-container)',
-              borderColor: 'var(--m3-outline)',
-            }}
-            className="workspace-card w-full max-w-sm border p-6 space-y-5 shadow-xl"
+            className="hub-glass-card w-full max-w-sm p-6 space-y-5"
           >
             <div className="text-center space-y-2">
-              <div
-                style={{
-                  backgroundColor: 'var(--m3-primary-container)',
-                  color: 'var(--m3-on-primary-container)',
-                }}
-                className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto"
-              >
-                <KeyRound className="w-8 h-8" />
+              <div className="hub-medallion w-14 h-14 mx-auto">
+                <KeyRound className="w-7 h-7" />
               </div>
-              <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+              <h1 className="font-display text-xl font-bold text-[var(--hub-ink)]">
                 Unlock Secret Vault
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[var(--hub-muted)] leading-relaxed">
                 Enter your PBKDF2 vault passphrase to derive the in-memory AES-GCM key for API keys and MCP tokens.
               </p>
             </div>
@@ -302,22 +288,18 @@ export default function App() {
                   backgroundColor: 'var(--m3-surface)',
                   borderColor: 'var(--m3-outline)',
                 }}
-                className="w-full min-h-[46px] px-3.5 rounded-2xl border text-sm text-slate-900 dark:text-white"
+                className="w-full min-h-[46px] px-4 rounded-2xl border text-sm text-[var(--hub-ink)]"
               />
               {vaultUnlockError && (
-                <p className="text-xs text-rose-600 dark:text-rose-400">{vaultUnlockError}</p>
+                <p className="text-xs text-[var(--hub-danger)]">{vaultUnlockError}</p>
               )}
             </div>
             <button
               type="submit"
               disabled={unlockingVault || !vaultPassphrase}
-              style={{
-                backgroundColor: 'var(--m3-primary)',
-                color: 'var(--m3-on-primary)',
-              }}
-              className="w-full min-h-[48px] rounded-full text-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="hub-btn-primary w-full min-h-[48px]"
             >
-              {unlockingVault ? 'Deriving Key...' : 'Unlock Vault'}
+              {unlockingVault ? 'Deriving Key…' : 'Unlock Vault'}
             </button>
           </form>
         </div>
@@ -335,70 +317,162 @@ export default function App() {
     );
   }
 
+  const currentTabMeta = NAV_TABS.find(({ id }) => id === activeTab);
+
   return (
     <ErrorBoundary>
       <MotionConfig reducedMotion="user">
         <div className="workspace-shell">
           <a className="workspace-skip" href="#workspace-main">Skip to content</a>
+
+          {/* Frosted Slim Desktop & Tablet Sidebar */}
           <aside className="workspace-sidebar">
-            <button type="button" className="workspace-brand" onClick={() => setActiveTab('chat')} aria-label="MCP Hub Home">
+            <button
+              type="button"
+              className="workspace-brand"
+              onClick={() => setActiveTab('dashboard')}
+              aria-label="MCP Hub Overview"
+            >
               <BrandMark />
               <span>MCP Hub</span>
             </button>
+
             <nav aria-label="Primary navigation" className="workspace-nav">
               {NAV_TABS.map(({ id, label, Icon }) => (
-                <button key={id} type="button" onClick={() => setActiveTab(id)}
-                  aria-label={label} title={label} aria-current={activeTab === id ? 'page' : undefined}>
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveTab(id)}
+                  aria-label={label}
+                  title={label}
+                  aria-current={activeTab === id ? 'page' : undefined}
+                >
                   <Icon aria-hidden="true" />
                   <span>{label}</span>
-                  {activeTab === id && <ChevronRight aria-hidden="true" className="workspace-nav-chevron" />}
+                  {activeTab === id && (
+                    <ChevronRight aria-hidden="true" className="workspace-nav-chevron" />
+                  )}
                 </button>
               ))}
             </nav>
-            <button type="button" className="workspace-account" onClick={() => setActiveTab('settings')}
-              aria-label="Account settings">
-              {authUser?.photoURL
-                ? <img src={authUser.photoURL} alt="" className="workspace-avatar" />
-                : <span className="workspace-avatar"><UserRound aria-hidden="true" /></span>}
+
+            <button
+              type="button"
+              className="workspace-account"
+              onClick={() => setActiveTab('settings')}
+              aria-label="Account settings"
+            >
+              {authUser?.photoURL ? (
+                <img src={authUser.photoURL} alt="" className="workspace-avatar" />
+              ) : (
+                <span className="workspace-avatar">
+                  <UserRound aria-hidden="true" />
+                </span>
+              )}
               <span className="min-w-0 text-left">
-                <strong className="block truncate">{authUser?.displayName || (authUser ? 'Your account' : 'Local workspace')}</strong>
-                <small>{authUser ? 'Signed in' : 'Guest session'}</small>
+                <strong className="block truncate">
+                  {authUser?.displayName || (authUser ? 'Your account' : 'Local workspace')}
+                </strong>
+                <small>{authUser ? 'Synced' : 'Local session'}</small>
               </span>
             </button>
           </aside>
 
+          {/* Main View Column */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="workspace-topbar">
-              <button type="button" className="workspace-brand lg:hidden" onClick={() => setActiveTab('chat')} aria-label="MCP Hub Home">
-                <BrandMark />
-                <span>MCP Hub</span>
-              </button>
-              <span className="workspace-breadcrumb">MCP Hub</span>
-              <ChevronRight aria-hidden="true" className="workspace-breadcrumb size-3.5" />
-              <span className="workspace-location">{NAV_TABS.find(({ id }) => id === activeTab)?.label}</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  className="workspace-brand md:hidden"
+                  onClick={() => setActiveTab('dashboard')}
+                  aria-label="MCP Hub Overview"
+                >
+                  <BrandMark />
+                  <span>MCP Hub</span>
+                </button>
+                <span className="workspace-breadcrumb">MCP Hub</span>
+                <ChevronRight aria-hidden="true" className="workspace-breadcrumb size-3.5 opacity-60" />
+                <span className="workspace-location">{currentTabMeta?.label}</span>
+              </div>
+
+              {activeTab !== 'chat' && activeTab !== 'dashboard' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('chat')}
+                  className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface-container)]/90 text-xs font-semibold text-[var(--hub-ink)] hover:border-[var(--m3-primary)]/50 transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-[var(--m3-primary)]" />
+                  <span>Open Chat</span>
+                </button>
+              )}
             </header>
-            <main id="workspace-main" tabIndex={-1} className="flex-1 min-w-0 min-h-0 overflow-hidden">
-              <Suspense fallback={<div role="status" className="p-6 text-sm">Loading workspace…</div>}>
+
+            <main id="workspace-main" tabIndex={-1} className="flex-1 min-w-0 min-h-0 overflow-hidden relative">
+              <Suspense fallback={<AppLoader />}>
                 <ErrorBoundary key={activeTab}>
-                  {activeTab === 'dashboard' && <DashboardScreen onNavigateTab={setActiveTab} />}
-                  {activeTab === 'chat' && <ChatScreen onOpenSettings={() => { setSettingsSection('providers'); setActiveTab('settings'); }} />}
-                  {activeTab === 'servers' && <ServersScreen />}
-                  {activeTab === 'agents' && <AgentsScreen onOpenChat={() => setActiveTab('chat')} />}
-                  {activeTab === 'settings' && <SettingsScreen initialSection={settingsSection} onInitialSectionShown={() => setSettingsSection(undefined)} />}
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.div
+                      key={activeTab}
+                      variants={screenTransitionVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className="h-full min-h-0"
+                    >
+                      {activeTab === 'dashboard' && <DashboardScreen onNavigateTab={setActiveTab} />}
+                      {activeTab === 'chat' && (
+                        <ChatScreen
+                          onOpenSettings={() => {
+                            setSettingsSection('providers');
+                            setActiveTab('settings');
+                          }}
+                        />
+                      )}
+                      {activeTab === 'servers' && <ServersScreen />}
+                      {activeTab === 'agents' && <AgentsScreen onOpenChat={() => setActiveTab('chat')} />}
+                      {activeTab === 'settings' && (
+                        <SettingsScreen
+                          initialSection={settingsSection}
+                          onInitialSectionShown={() => setSettingsSection(undefined)}
+                        />
+                      )}
+                    </motion.div>
+                  </AnimatePresence>
                 </ErrorBoundary>
               </Suspense>
             </main>
           </div>
 
-          <nav aria-label="Mobile navigation" className="workspace-mobile-nav pb-safe">
-            {NAV_TABS.map(({ id, label, Icon }) => (
-              <button key={id} type="button" onClick={() => setActiveTab(id)}
-                aria-label={label} title={label} aria-current={activeTab === id ? 'page' : undefined}>
-                <Icon aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </nav>
+          {/* Floating Mobile Frosted Bottom Dock */}
+          <div className="workspace-mobile-dock-wrap">
+            <nav aria-label="Mobile navigation" className="workspace-mobile-nav">
+              {NAV_TABS.map(({ id, label, Icon }) => {
+                const isActive = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setActiveTab(id)}
+                    aria-label={label}
+                    title={label}
+                    aria-current={isActive ? 'page' : undefined}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="mobile-nav-indicator"
+                        transition={M3_SPRING}
+                        className="workspace-mobile-pill"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <Icon aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
           {!settings.onboardingCompleted && (
             <OnboardingModal
