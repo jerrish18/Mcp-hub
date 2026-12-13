@@ -48,6 +48,7 @@ export default function App() {
     vaultLocked,
     authUser,
     authGuestMode,
+    syncStatus,
     activeTab,
     settings,
     setActiveTab,
@@ -66,6 +67,7 @@ export default function App() {
     vaultLocked: state.vaultLocked,
     authUser: state.authUser,
     authGuestMode: state.authGuestMode,
+    syncStatus: state.syncStatus,
     activeTab: state.activeTab,
     settings: state.settings,
     setActiveTab: state.setActiveTab,
@@ -373,7 +375,10 @@ export default function App() {
                 <strong className="block truncate">
                   {authUser?.displayName || (authUser ? 'Your account' : 'Local workspace')}
                 </strong>
-                <small>{authUser ? 'Synced' : 'Local session'}</small>
+                <small role="status">{authUser ? ({
+                  idle: 'Signed in', pending: 'Changes pending', syncing: 'Syncing…',
+                  synced: 'Synced', error: 'Sync failed',
+                })[syncStatus] : 'Local session'}</small>
               </span>
             </button>
           </aside>

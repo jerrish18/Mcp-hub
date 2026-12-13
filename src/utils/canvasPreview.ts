@@ -40,4 +40,5 @@ export function canvasPushBlockReason({
   if (status === 'failed') return 'Open Preview and fix the loading issue before pushing.';
   if (status !== 'loaded') return 'Open Preview to check this revision before pushing.';
   if (!reviewed) return 'Test the primary flow in Preview and confirm it before pushing.';
+  return undefined;
 }

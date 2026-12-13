@@ -16,8 +16,34 @@ export function getAppSessionToken(): string {
   return appSessionToken;
 }
 
-export async function refreshAppSession(): Promise<boolean> {
-  if (!appRefreshToken) return false;
+let activeRefresh: { token: string; promise: Promise<boolean> } | undefined;
+let accountId = '';
+
+export function refreshAppSession(): Promise<boolean> {
+  const token = appRefreshToken;
+  if (!token) return Promise.resolve(false);
+  if (activeRefresh?.token === token) return activeRefresh.promise;
+  const promise = rotateSession(token).finally(() => {
+    if (activeRefresh?.token === token) activeRefresh = undefined;
+  });
+  activeRefresh = { token, promise };
+  return promise;
+}
+
+export async function workspaceRequest(owner: string, init: RequestInit): Promise<Response> {
+  const send = () => {
+    if (!appSessionToken || accountId !== owner) throw new Error('Session changed. Sign in again to sync.');
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', 'Bearer ' + appSessionToken);
+    return fetch('/api/workspace', { ...init, headers });
+  };
+  const token = appSessionToken;
+  const response = await send();
+  if (response.status !== 401 || owner !== accountId) return response;
+  return token !== appSessionToken || await refreshAppSession() ? send() : response;
+}
+
+async function rotateSession(token: string): Promise<boolean> {
   try {
     const res = await fetch('/api/auth/refresh', {
       method: 'POST',
@@ -32,7 +58,7 @@ export async function refreshAppSession(): Promise<boolean> {
       token?: string;
       refreshToken?: string;
     };
-    if (!body.token) return false;
+    if (!body.token || appRefreshToken !== token) return false;
     appSessionToken = body.token;
     if (body.refreshToken) appRefreshToken = body.refreshToken;
     return true;
@@ -63,6 +89,7 @@ export async function registerAppAccount(params: {
   if (!res.ok || !body.token || !body.user) {
     throw new Error(body.error ?? `Registration failed (${res.status})`);
   }
+  accountId = body.user.id;
   appSessionToken = body.token;
   appRefreshToken = body.refreshToken ?? '';
   return {
@@ -94,6 +121,7 @@ export async function loginAppAccount(params: {
   if (!res.ok || !body.token || !body.user) {
     throw new Error(body.error ?? `Sign in failed (${res.status})`);
   }
+  accountId = body.user.id;
   appSessionToken = body.token;
   appRefreshToken = body.refreshToken ?? '';
   return {
@@ -119,6 +147,7 @@ export async function logoutCurrentAccount(): Promise<void> {
   if (appSessionToken || appRefreshToken) {
     const token = appSessionToken;
     const refreshToken = appRefreshToken;
+    accountId = '';
     appSessionToken = '';
     appRefreshToken = '';
     await fetch('/api/auth/logout', {

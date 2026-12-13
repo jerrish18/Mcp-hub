@@ -35,7 +35,7 @@ export function canvasArtifactId(conversationId: string, messageId: string, bloc
 
 export function appendCanvasRevision(
   history: CanvasHistory, artifact: CanvasArtifact, label: string,
-  origin?: string, revisionId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2), now = Date.now()
+  origin?: string, revisionId: string = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2), now = Date.now()
 ): CanvasHistory {
   if (history.artifactId !== artifact.id || (origin && history.origins?.includes(origin))) return history;
   const current = history.revisions.at(-1)?.artifact;
@@ -87,6 +87,7 @@ export function canvasFilePathError(path: string): string | undefined {
       path.split('/').some((part) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) {
     return `Invalid project file path: ${path}`;
   }
+  return undefined;
 }
 
 export function canvasProjectZip(files: readonly AppFileEntry[]): Uint8Array<ArrayBuffer> {

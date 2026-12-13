@@ -1,3 +1,5 @@
+import { useHubFields } from '../../store/useHubFields';
+import { useFocusTimer, formatPomodoroTime } from './useFocusTimer';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -190,12 +192,6 @@ const KNOWLEDGE_SOURCE_OPTIONS: Array<{
   },
 ];
 
-function formatPomodoroTime(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
 export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const {
     authUser,
@@ -256,7 +252,23 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     acceptWorkspaceDiff,
     rejectWorkspaceDiff,
     revertWorkspaceCheckpoint,
-  } = useHubStore();
+  } = useHubFields([
+    'authUser', 'agents', 'servers', 'conversations',
+    'activeConversationId', 'providerKeys', 'providerValidation', 'validatingKeys',
+    'modelFailures', 'dynamicModels', 'toggleManualModelOverride', 'syncModels',
+    'settings', 'savedStudyNotes', 'savedPrompts', 'projects',
+    'isRunning', 'pendingApproval', 'sendMessage', 'stopRun',
+    'resolvePendingApproval', 'startNewConversation', 'selectConversation', 'renameConversation',
+    'deleteConversation', 'setActiveAgent', 'setActiveModel', 'setActiveEffort',
+    'setChatMode', 'setKnowledgeSource', 'setStudyInstructions', 'setConversationProject',
+    'saveProject', 'deleteProject', 'updateMessageA2uiState', 'saveStudyNote',
+    'removeSavedStudyNote', 'savePromptMacro', 'deletePromptMacro', 'runCompareTurn',
+    'acceptComparedReply', 'verifyAssistantMessage', 'editAndRerunUserMessage', 'regenerateAssistantMessage',
+    'forkConversationFromMessage', 'retryToolCall', 'updateSettings', 'approveCodingPlan',
+    'reviseCodingPlan', 'updateCodingPlanRequirements', 'toggleCodeAutoRun', 'setCodeOrchestrationMode',
+    'setCodeExecutionStyle', 'setCodeRoleAssignment', 'setPreferredRoute', 'acceptWorkspaceDiff',
+    'rejectWorkspaceDiff', 'revertWorkspaceCheckpoint',
+  ]);
 
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -338,10 +350,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     sourceText: string;
   } | null>(null);
 
-  // Pomodoro Focus Timer (25 min Focus / 5 min Break)
-  const [focusPhase, setFocusPhase] = useState<'focus' | 'break'>('focus');
-  const [focusSecondsLeft, setFocusSecondsLeft] = useState(25 * 60);
-  const [focusRunning, setFocusRunning] = useState(false);
+  const { focusPhase, setFocusPhase, focusSecondsLeft, setFocusSecondsLeft,
+    focusRunning, setFocusRunning } = useFocusTimer(settings.hapticsEnabled);
 
   // Voice & Message feedback
   const [isListening, setIsListening] = useState(false);
@@ -585,23 +595,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     setVoiceReplies(false);
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, [activeConversationId]);
-
-  useEffect(() => {
-    if (!focusRunning) return;
-    const timer = window.setInterval(() => {
-      setFocusSecondsLeft((prev) => {
-        if (prev <= 1) {
-          const nextPhase = focusPhase === 'focus' ? 'break' : 'focus';
-          setFocusPhase(nextPhase);
-          setFocusRunning(false);
-          triggerHaptic(settings.hapticsEnabled, 'success');
-          return nextPhase === 'focus' ? 25 * 60 : 5 * 60;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [focusRunning, focusPhase, settings.hapticsEnabled]);
 
   useEffect(() => {
     if (!modeDropdownOpen && !plusMenuOpen) return;

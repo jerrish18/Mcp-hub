@@ -1,3 +1,5 @@
+import { useHubFields } from '../../store/useHubFields';
+import { RecoverySection } from './RecoverySection';
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -27,7 +29,6 @@ import {
   isModelManuallyOverridden,
   testModelConnection,
 } from '../../services/llm/provider';
-import { useHubStore } from '../../store/useHubStore';
 import type {
   A2uiMode,
   CloudProvider,
@@ -116,7 +117,15 @@ export function SettingsScreen({
     lockVaultSession,
     signOutAccount,
     syncWorkspaceNow,
-  } = useHubStore();
+  } = useHubFields([
+    'authUser', 'syncStatus', 'syncError', 'providerKeys',
+    'providerValidation', 'validatingKeys', 'modelFailures', 'dynamicModels',
+    'pendingFreeModels', 'settings', 'passphraseVaultEnabled', 'setProviderKeys',
+    'validateProviderKeysNow', 'toggleManualModelOverride', 'recordModelFailure', 'syncModels',
+    'addCustomModel', 'updateSettings', 'revokeAlwaysAllowedTool', 'revokeAlwaysAllowedRule',
+    'addToolPolicy', 'removeToolPolicy', 'lockApp', 'enableVaultPassphrase',
+    'disableVaultPassphrase', 'lockVaultSession', 'signOutAccount', 'syncWorkspaceNow',
+  ]);
 
   const manualOverrides = settings.manualModelOverrides ?? [];
   const allModels = getAvailableModels(providerKeys, dynamicModels, manualOverrides);
@@ -313,7 +322,7 @@ export function SettingsScreen({
             title={authUser ? authUser.displayName : 'Local Guest Session'}
             subtitle={
               authUser
-                ? `${authUser.email} · ${syncStatus === 'syncing' ? 'Syncing…' : syncStatus === 'error' ? 'Sync retry pending' : 'Cloud synced'}`
+                ? `${authUser.email} · ${syncStatus === 'syncing' ? 'Syncing…' : syncStatus === 'error' ? 'Sync failed' : syncStatus === 'synced' ? 'Cloud synced' : 'Changes pending'}`
                 : 'Sign in with Google or an App account to sync across sessions'
             }
             icon={
@@ -343,14 +352,14 @@ export function SettingsScreen({
                 </div>
                 {authUser && (
                   <p
-                    data-testid="account-sync-status"
+                    role="status" data-testid="account-sync-status"
                     className="text-xs font-medium text-[var(--hub-ink)]"
                   >
                     {syncStatus === 'syncing'
                       ? 'Syncing account database…'
                       : syncStatus === 'error'
                         ? `Sync notice: ${syncError || 'Offline or pending retry'}`
-                        : 'Cloud & account workspace synced across sessions'}
+                        : syncStatus === 'synced' ? 'Workspace synced' : 'Waiting to sync local changes'}
                   </p>
                 )}
               </div>
@@ -371,7 +380,7 @@ export function SettingsScreen({
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
                     />
-                    <span>{syncStatus === 'syncing' ? 'Syncing…' : 'Sync now'}</span>
+                    <span>{syncStatus === 'syncing' ? 'Syncing…' : syncStatus === 'error' ? 'Retry sync' : 'Sync now'}</span>
                   </button>
                 )}
                 <button
@@ -396,6 +405,7 @@ export function SettingsScreen({
           </AccordionSection>
         </motion.div>
 
+        <RecoverySection />
         {/* 2. Appearance & Gradients */}
         <motion.div variants={cardStaggerItem}>
           <AccordionSection

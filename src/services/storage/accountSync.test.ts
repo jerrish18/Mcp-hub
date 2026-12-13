@@ -225,3 +225,42 @@ test('sanitized workspace settings and conversations only emit Firestore-allowli
   });
 });
 
+
+import { mergeConversation, messagePages } from './conversationHistory';
+import { acknowledge, markPending, pendingSync } from './syncQueue';
+
+for (const count of [151, 500, 1000]) {
+  test(`preserves ${count} messages across legacy tail merges and cloud pages`, () => {
+    const full = makeConv('chat', 1000, count);
+    full.messages[count - 1].content = 'x'.repeat(70001);
+    const clean = sanitizeConversationForSync(full);
+    assert.equal(clean.messages.length, count);
+    const pages = messagePages(clean.messages);
+    assert.ok(pages.every(page => page.length <= 150));
+    assert.deepEqual(pages.flat(), clean.messages);
+    const tail = { ...clean, messages: clean.messages.slice(-150) };
+    tail.messages[149] = { ...tail.messages[149], content: 'x'.repeat(60000) };
+    const result = mergeConversation(full, tail);
+    assert.equal(result.messages.length, count);
+    assert.equal(result.messages.at(-1)?.content.length, 70001);
+    assert.deepEqual(result.messages.map(m => m.id), full.messages.map(m => m.id));
+  });
+}
+
+test('same-length edits invalidate dirty signatures', () => {
+  const chat = makeConv('chat', 1000);
+  const before = computeConversationSignature(chat);
+  chat.messages[0].content = 'Hello 1';
+  assert.notEqual(computeConversationSignature(chat), before);
+});
+
+test('an earlier sync cannot acknowledge a newer deletion or another account', () => {
+  markPending('app:a', { kind: 'conversation', id: 'c' });
+  const first = pendingSync('app:a');
+  markPending('app:a', { kind: 'note', id: 'n' });
+  acknowledge('app:a', first?.version);
+  assert.equal(pendingSync('app:a')?.removals.length, 2);
+  assert.equal(pendingSync('app:b'), undefined);
+  acknowledge('app:a', pendingSync('app:a')?.version);
+  assert.equal(pendingSync('app:a'), undefined);
+});

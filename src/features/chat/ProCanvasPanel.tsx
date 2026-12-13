@@ -482,6 +482,7 @@ export function ProCanvasPanel({
       const timer = window.setTimeout(saveSnapshot, 650);
       return () => window.clearTimeout(timer);
     }
+    return undefined;
   }, [artifact, versionsLoaded, updateVersions, versionsByArtifactId]);
 
   const onPreviewLoading = () => {

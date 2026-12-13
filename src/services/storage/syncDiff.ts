@@ -365,11 +365,11 @@ export function sanitizeConversationForSync(conv: Conversation): Conversation {
     codingSession: sanitizeCodingSession(conv.codingSession),
     createdAt: Number.isFinite(conv.createdAt) && conv.createdAt > 0 ? conv.createdAt : Date.now(),
     updatedAt: Number.isFinite(conv.updatedAt) && conv.updatedAt > 0 ? conv.updatedAt : Date.now(),
-    messages: (conv.messages ?? []).slice(-150).map((m) =>
+    messages: (conv.messages ?? []).map((m) =>
       stripUndefined({
         ...m,
-        content: String(m.content ?? '').slice(0, 60000),
-        reasoning: m.reasoning ? m.reasoning.slice(0, 12000) : undefined,
+        content: String(m.content ?? ''),
+        reasoning: m.reasoning ? m.reasoning : undefined,
         attachments: sanitizeAttachments(m.attachments),
         codingPlan: sanitizeCodingPlan(m.codingPlan),
         runTrace: m.runTrace
@@ -459,22 +459,11 @@ export function computeStateSignature(statePart: {
 }
 
 export function computeConversationSignature(conv: Conversation): string {
-  const lastMsg = conv.messages[conv.messages.length - 1];
-  const widgetSigLen = conv.messages.reduce(
-    (sum, m) =>
-      sum +
-      (m.a2uiWidgetState ? JSON.stringify(m.a2uiWidgetState).length : 0) +
-      (m.codingPlan ? `${m.codingPlan.phase}:${m.codingPlan.updatedAt}:${m.codingPlan.requirements.length}`.length : 0),
-    0
-  );
-  const codeSig = conv.codingSession
-    ? `${conv.codingSession.activePlan?.phase ?? ''}:${conv.codingSession.activePlan?.updatedAt ?? 0}:${Object.keys(conv.codingSession.files).length}:${Object.keys(conv.codingSession.diffs).length}`
-    : '';
-  return `${conv.updatedAt}:${conv.messages.length}:${conv.title}:${conv.agentId}:${conv.modelId}:${conv.effort}:${conv.chatMode ?? ''}:${conv.knowledgeSource ?? ''}:${conv.projectId ?? ''}:${conv.studyInstructions?.length ?? 0}:${widgetSigLen}:${codeSig}:${lastMsg?.id ?? ''}:${lastMsg?.content.length ?? 0}`;
+  return JSON.stringify(conv);
 }
 
 export function computeStudyNoteSignature(note: SavedStudyNote): string {
-  return `${note.title}:${note.content.length}:${note.createdAt}:${note.modelLabel ?? ''}:${note.messageId ?? ''}`;
+  return JSON.stringify(note);
 }
 
 export interface DirtySyncPlan {

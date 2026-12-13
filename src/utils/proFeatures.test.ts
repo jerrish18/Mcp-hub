@@ -120,6 +120,7 @@ test('buildDatasetSandboxPreviewHtml escapes closing script tags safely', () => 
 test('quotaTracker tracks RPM, RPD, near-limit warnings, and 429 alerts', () => {
   resetQuotaTrackerForTests();
   const baseNow = 1_750_000_000_000;
+  assert.ok(FREE_TIER_QUOTA_LIMITS.gemini);
   for (let i = 0; i < Math.floor(FREE_TIER_QUOTA_LIMITS.gemini.rpmLimit * 0.8); i++) {
     recordProviderRequest('gemini', baseNow + i * 100);
   }

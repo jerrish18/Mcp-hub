@@ -1,3 +1,5 @@
+import { retentionDays, updateTrash } from '../services/storage/chatRecovery';
+import { acknowledge, markPending, pendingSync } from '../services/storage/syncQueue';
 import { create } from 'zustand';
 import { DEFAULT_MODEL_ID, getModelById, normalizeModelId } from '../config/models';
 import { logoutCurrentAccount, type AuthUser } from '../services/auth/appAuth';
@@ -38,7 +40,16 @@ import {
   reconnectWithBackoff,
   sendMcpRpc,
 } from '../services/mcp/client';
-import { GITHUB_TOOLS, YOUTUBE_TOOLS } from '../services/mcp/virtualConnectors';
+import {
+  readSavedStudyNotes,
+  writeSavedStudyNotes,
+  mergeDefaultServers,
+  mergeBuiltInAgents,
+  migrateConversation,
+  migrateScopedConversations,
+  readPersistedMeta,
+  writePersistedMeta,
+} from './workspaceCache';
 import {
   deleteRemoteConversation,
   deleteRemoteStudyNote,
@@ -98,7 +109,6 @@ import type {
   ToolCallRecord,
   ToolPolicyRule,
 } from '../types';
-import { listWorkspaceProjects, migrateLegacyWorkspaceProjects } from '../utils/projects';
 import { resolveA2uiMode } from '../utils/a2ui';
 import type { SavedStudyNote } from '../utils/studyTools';
 import { safeErrorMessage } from '../utils/redact';
@@ -109,185 +119,6 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_STUDY_INSTRUCTIONS,
 } from './defaults';
-
-const LEGACY_STATE_KEY = 'mcphub_app_state_v1';
-const LEGACY_SAVED_NOTES_KEY = 'mcphub_saved_study_notes_v1';
-const STATE_KEY_PREFIX = 'mcphub_app_state_v2::';
-const SAVED_NOTES_KEY_PREFIX = 'mcphub_saved_study_notes_v2::';
-
-function readSavedStudyNotes(scope = 'guest'): SavedStudyNote[] {
-  try {
-    let raw = globalThis.localStorage?.getItem(`${SAVED_NOTES_KEY_PREFIX}${scope}`);
-    if (!raw && scope === 'guest') {
-      raw = globalThis.localStorage?.getItem(LEGACY_SAVED_NOTES_KEY) ?? null;
-    }
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as SavedStudyNote[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeSavedStudyNotes(notes: SavedStudyNote[], scope = 'guest'): void {
-  try {
-    globalThis.localStorage?.setItem(`${SAVED_NOTES_KEY_PREFIX}${scope}`, JSON.stringify(notes));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-interface PersistedMeta {
-  servers: McpServerConfig[];
-  agents: AgentProfile[];
-  settings: AppSettings;
-  dynamicModels: ModelConfig[];
-  dismissedDefaultServerIds: string[];
-  savedPrompts?: SavedPrompt[];
-  projects?: ProjectProfile[];
-  updatedAt?: number;
-}
-
-function mergeDefaultServers(saved: McpServerConfig[], dismissedIds: string[]): McpServerConfig[] {
-  const refreshed = saved.map((srv) => {
-    if (srv.url === 'virtual://github-api') {
-      return { ...srv, tools: GITHUB_TOOLS };
-    }
-    if (srv.url === 'virtual://youtube-data-api') {
-      return { ...srv, tools: YOUTUBE_TOOLS };
-    }
-    return srv;
-  });
-  const existingIds = new Set(refreshed.map((s) => s.id));
-  const missing = DEFAULT_SERVERS.filter(
-    (def) => !existingIds.has(def.id) && !dismissedIds.includes(def.id)
-  );
-  return [...refreshed, ...missing];
-}
-
-function mergeBuiltInAgents(saved: AgentProfile[]): AgentProfile[] {
-  const migrated = saved.map((a) => {
-    const builtInMatch = BUILT_IN_AGENTS.find((b) => b.id === a.id);
-    return {
-      ...a,
-      defaultModelId: normalizeModelId(a.defaultModelId),
-      defaultChatMode: a.defaultChatMode ?? builtInMatch?.defaultChatMode ?? 'professional',
-      studyInstructions: a.studyInstructions ?? builtInMatch?.studyInstructions ?? '',
-      allowedToolNames: a.allowedToolNames ?? null,
-    };
-  });
-  const existingIds = new Set(migrated.map((a) => a.id));
-  const missingBuiltIns = BUILT_IN_AGENTS.filter((b) => !existingIds.has(b.id));
-  return [...migrated, ...missingBuiltIns];
-}
-
-function migrateConversation(c: Conversation): Conversation {
-  const nextId = normalizeModelId(c.modelId);
-  return {
-    ...c,
-    modelId: nextId,
-    chatMode: c.chatMode ?? 'professional',
-    knowledgeSource: c.knowledgeSource ?? 'auto',
-    studyInstructions: c.studyInstructions ?? DEFAULT_STUDY_INSTRUCTIONS,
-  };
-}
-
-function migrateScopedConversations(conversations: Conversation[], scope: string, projects: ProjectProfile[]): Conversation[] {
-  const valid = new Set(projects.filter(project => project.updatedAt === 0).map(project => project.id));
-  const legacy = listWorkspaceProjects(scope).filter(project => valid.has(project.id));
-  return conversations.map(conversation => {
-    const migrated = migrateConversation(conversation);
-    if (migrated.projectId !== undefined) return migrated;
-    const project = legacy.find(item => Array.isArray(item.conversationIds) && item.conversationIds.includes(migrated.id));
-    return project ? { ...migrated, projectId: project.id } : migrated;
-  });
-}
-
-function readPersistedMeta(scope = 'guest'): PersistedMeta {
-  try {
-    let raw = globalThis.localStorage?.getItem(`${STATE_KEY_PREFIX}${scope}`);
-    if (!raw && scope === 'guest') {
-      raw = globalThis.localStorage?.getItem(LEGACY_STATE_KEY) ?? null;
-    }
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<PersistedMeta>;
-      const dismissed = parsed.dismissedDefaultServerIds ?? [];
-      const savedServers = parsed.servers && parsed.servers.length > 0 ? parsed.servers : [];
-      const mergedServers =
-        savedServers.length > 0 ? mergeDefaultServers(savedServers, dismissed) : DEFAULT_SERVERS;
-      const migratedAgents =
-        parsed.agents && parsed.agents.length > 0
-          ? mergeBuiltInAgents(parsed.agents)
-          : BUILT_IN_AGENTS;
-      const mergedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
-      const migratedA2uiMode = resolveA2uiMode(parsed.settings);
-      const rawRules = mergedSettings.alwaysAllowedRules ?? [];
-      const prunedRules = pruneExpiredAlwaysAllowRules(rawRules);
-      const expiredKeys = new Set(
-        rawRules
-          .filter((r) => !prunedRules.some((p) => p.qualifiedKey === r.qualifiedKey))
-          .map((r) => r.qualifiedKey)
-      );
-      return {
-        servers: mergedServers,
-        agents: migratedAgents,
-        settings: {
-          ...mergedSettings,
-          a2uiMode: migratedA2uiMode,
-          a2uiEnabled: migratedA2uiMode !== 'off',
-          alwaysAllowedRules: prunedRules,
-          alwaysAllowedTools: mergedSettings.alwaysAllowedTools.filter((k) => !expiredKeys.has(k)),
-          codeOrchestration: {
-            mode: mergedSettings.codeOrchestration?.mode === 'single' ? 'single' : 'custom',
-            roles: {
-              architect: mergedSettings.codeOrchestration?.roles?.architect ?? null,
-              coder: mergedSettings.codeOrchestration?.roles?.coder ?? null,
-              reviewer: mergedSettings.codeOrchestration?.roles?.reviewer ?? null,
-            },
-            autoRun: Boolean(mergedSettings.codeOrchestration?.autoRun),
-            executionStyle:
-              mergedSettings.codeOrchestration?.executionStyle === 'fast' ||
-              mergedSettings.codeOrchestration?.executionStyle === 'plan'
-                ? mergedSettings.codeOrchestration.executionStyle
-                : 'auto',
-          },
-          preferredRoutes: mergedSettings.preferredRoutes ?? {},
-        },
-        dynamicModels: parsed.dynamicModels ?? [],
-        dismissedDefaultServerIds: dismissed,
-        savedPrompts:
-          parsed.savedPrompts && parsed.savedPrompts.length > 0
-            ? parsed.savedPrompts
-            : DEFAULT_SAVED_PROMPTS,
-        projects: Array.isArray(parsed.projects) ? parsed.projects : migrateLegacyWorkspaceProjects(scope),
-        updatedAt: Number(parsed.updatedAt) || 0,
-      };
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return {
-    servers: DEFAULT_SERVERS,
-    agents: BUILT_IN_AGENTS,
-    settings: DEFAULT_SETTINGS,
-    dynamicModels: [],
-    dismissedDefaultServerIds: [],
-    savedPrompts: DEFAULT_SAVED_PROMPTS,
-    projects: migrateLegacyWorkspaceProjects(scope),
-    updatedAt: 0,
-  };
-}
-
-function writePersistedMeta(meta: PersistedMeta, scope = 'guest'): void {
-  try {
-    globalThis.localStorage?.setItem(
-      `${STATE_KEY_PREFIX}${scope}`,
-      JSON.stringify({ ...meta, updatedAt: meta.updatedAt ?? Date.now() })
-    );
-  } catch {
-    // ignore storage errors
-  }
-}
 
 async function ensureSandboxConnected(servers: McpServerConfig[]): Promise<McpServerConfig[]> {
   const updatedServers = [...servers];
@@ -337,7 +168,7 @@ function createNewConversation(agent: AgentProfile, modelIdOverride?: string): C
 
 export type HubTabId = 'dashboard' | 'chat' | 'servers' | 'agents' | 'settings';
 
-export type WorkspaceSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+export type WorkspaceSyncStatus = 'idle' | 'pending' | 'syncing' | 'synced' | 'error';
 
 export interface CompareResultItem {
   modelId: string;
@@ -435,6 +266,7 @@ export interface HubState {
   startNewConversation: (agentId?: string, modelId?: string) => void;
   selectConversation: (conversationId: string) => void;
   renameConversation: (conversationId: string, title: string) => Promise<void>;
+  restoreChats: (chats: Pick<Conversation, 'title' | 'messages'>[]) => Promise<void>;
   deleteConversation: (conversationId: string) => Promise<void>;
   setActiveAgent: (agentId: string) => void;
   setActiveModel: (modelId: string) => void;
@@ -522,22 +354,60 @@ export const useHubStore = create<HubState>((set, get) => {
     updatedAt,
   });
 
+  let retryCount = 0;
+  let writeQueue = Promise.resolve();
+  const saveSnapshot = (user: AuthUser, snapshot: WorkspaceSnapshot) => {
+    const scope = getAccountScope(user);
+    const pending = pendingSync(scope);
+    const task = writeQueue.then(async () => {
+      if (activeScope() !== scope) throw new Error('Account changed');
+      for (const removal of pending?.removals ?? []) {
+        if (removal.kind === 'conversation') await deleteRemoteConversation(user, removal.id);
+        else await deleteRemoteStudyNote(user, removal.id);
+      }
+      const time = await pushRemoteWorkspace(user, {
+        ...snapshot,
+        removed: pending?.removals.map(r => r.kind + '_' + r.id),
+      });
+      acknowledge(scope, pending?.version);
+      retryCount = 0;
+      return time;
+    });
+    writeQueue = task.then(() => {}, () => {});
+    return task;
+  };
+
+  const retryLater = () => {
+    if (syncDebounceTimer || retryCount >= 5 || !get().authUser) return;
+    syncDebounceTimer = setTimeout(() => {
+      syncDebounceTimer = null;
+      if (get().isRunning) retryLater();
+      else void get().syncWorkspaceNow();
+    }, 2500 * 2 ** retryCount++);
+  };
+
   const pushCurrentStateToRemote = async () => {
     const user = get().authUser;
     if (!user) return;
     set({ syncStatus: 'syncing', syncError: null });
     try {
-      const syncedAt = await pushRemoteWorkspace(user, buildSnapshotFromState(get()));
+      const syncedAt = await saveSnapshot(user, buildSnapshotFromState(get()));
       if (get().authUser?.id !== user.id) return;
-      set({ syncStatus: 'synced', lastSyncedAt: syncedAt, syncError: null });
+      set({
+        syncStatus: pendingSync(activeScope()) ? 'pending' : 'synced',
+        lastSyncedAt: syncedAt, syncError: null,
+      });
     } catch (err) {
       if (get().authUser?.id !== user.id) return;
       set({ syncStatus: 'error', syncError: safeErrorMessage(err) });
+      retryLater();
     }
   };
 
   const scheduleRemoteSync = () => {
     if (!get().authUser) return;
+    markPending(activeScope());
+    set({ syncStatus: 'pending' });
     if (syncDebounceTimer !== null) {
       clearTimeout(syncDebounceTimer);
     }
@@ -577,6 +447,8 @@ export const useHubStore = create<HubState>((set, get) => {
   const hydrateAccountWorkspace = async (user: AuthUser) => {
     const runId = ++activeSyncRun;
     const scope = getAccountScope(user);
+    const generation = pendingSync(scope)?.version;
+    const currentId = get().activeConversationId;
 
     // Immediately show scoped local cache for this user so prior accounts never leak
     const localMeta = readPersistedMeta(scope);
@@ -589,6 +461,10 @@ export const useHubStore = create<HubState>((set, get) => {
     const initialServers = await ensureSandboxConnected(localMeta.servers);
     if (runId !== activeSyncRun || get().authUser?.id !== user.id) return;
 
+    if (generation !== pendingSync(scope)?.version || get().isRunning) {
+      retryLater();
+      return;
+    }
     set({
       servers: initialServers,
       agents: localMeta.agents,
@@ -598,7 +474,7 @@ export const useHubStore = create<HubState>((set, get) => {
       savedPrompts: localMeta.savedPrompts ?? DEFAULT_SAVED_PROMPTS,
       projects: localMeta.projects ?? [],
       conversations: localConvs,
-      activeConversationId: localConvs[0]?.id ?? null,
+      activeConversationId: localConvs.find(c => c.id === currentId)?.id ?? localConvs[0]?.id ?? null,
       savedStudyNotes: localNotes,
       syncStatus: 'syncing',
       syncError: null,
@@ -624,7 +500,11 @@ export const useHubStore = create<HubState>((set, get) => {
         remote
       );
 
-      let mergedConvs = merged.conversations.map(migrateConversation);
+      const removals = pendingSync(scope)?.removals ?? [];
+      merged.savedStudyNotes = merged.savedStudyNotes.filter(n =>
+        !removals.some(r => r.kind === 'note' && r.id === n.id));
+      let mergedConvs = merged.conversations.filter(c =>
+        !removals.some(r => r.kind === 'conversation' && r.id === c.id)).map(migrateConversation);
       if (mergedConvs.length === 0) {
         const keys = get().providerKeys;
         const defaultAgent = merged.agents[0] ?? BUILT_IN_AGENTS[0];
@@ -641,13 +521,17 @@ export const useHubStore = create<HubState>((set, get) => {
       );
       if (runId !== activeSyncRun || get().authUser?.id !== user.id) return;
 
+      if (generation !== pendingSync(scope)?.version || get().isRunning) {
+        retryLater();
+        return;
+      }
       const finalSnapshot: WorkspaceSnapshot = {
         ...merged,
         settings: {
           ...merged.settings,
           preferredRoutes: localMeta.settings.preferredRoutes ?? merged.settings.preferredRoutes ?? {},
           codeOrchestration: {
-            ...merged.settings.codeOrchestration,
+            ...(merged.settings.codeOrchestration ?? DEFAULT_SETTINGS.codeOrchestration!),
             executionStyle:
               localMeta.settings.codeOrchestration?.executionStyle ??
               merged.settings.codeOrchestration?.executionStyle ??
@@ -677,6 +561,10 @@ export const useHubStore = create<HubState>((set, get) => {
 
       if (runId !== activeSyncRun || get().authUser?.id !== user.id) return;
 
+      if (generation !== pendingSync(scope)?.version || get().isRunning) {
+        retryLater();
+        return;
+      }
       const currentActiveId = get().activeConversationId;
       const nextActiveId =
         finalSnapshot.conversations.find((c) => c.id === currentActiveId)?.id ??
@@ -700,10 +588,13 @@ export const useHubStore = create<HubState>((set, get) => {
       });
 
       // Push back if remote didn't exist yet or local had newer entries
-      if (!remote || (localMeta.updatedAt ?? 0) > (remote.updatedAt ?? 0)) {
-        const syncedAt = await pushRemoteWorkspace(user, finalSnapshot);
+      if (pendingSync(scope) || !remote || (localMeta.updatedAt ?? 0) > (remote.updatedAt ?? 0)) {
+        const syncedAt = await saveSnapshot(user, finalSnapshot);
         if (runId === activeSyncRun && get().authUser?.id === user.id) {
-          set({ syncStatus: 'synced', lastSyncedAt: syncedAt, syncError: null });
+          set({
+            syncStatus: pendingSync(scope) ? 'pending' : 'synced',
+            lastSyncedAt: syncedAt, syncError: null,
+          });
         }
       } else {
         set({
@@ -714,6 +605,7 @@ export const useHubStore = create<HubState>((set, get) => {
       }
     } catch (err) {
       if (runId !== activeSyncRun || get().authUser?.id !== user.id) return;
+      retryLater();
       // Ensure at least one conversation exists locally even if remote sync errored
       if (get().conversations.length === 0) {
         const keys = get().providerKeys;
@@ -823,9 +715,13 @@ export const useHubStore = create<HubState>((set, get) => {
         syncDebounceTimer = null;
       }
 
+      retryCount = 0;
       if (user) {
         set({
           authUser: user,
+          conversations: [],
+          activeConversationId: null,
+          savedStudyNotes: [],
           authGuestMode: false,
           syncStatus: 'syncing',
           syncError: null,
@@ -865,6 +761,11 @@ export const useHubStore = create<HubState>((set, get) => {
     },
 
     syncWorkspaceNow: async () => {
+      if (get().isRunning) {
+        retryLater();
+        return;
+      }
+      await writeQueue;
       const user = get().authUser;
       if (!user) return;
       if (syncDebounceTimer !== null) {
@@ -927,6 +828,12 @@ export const useHubStore = create<HubState>((set, get) => {
 
       if (!visibilitySyncBound && typeof window !== 'undefined') {
         visibilitySyncBound = true;
+        window.addEventListener('online', () => {
+          retryCount = 0;
+          if (get().authUser && (pendingSync(activeScope()) || get().syncStatus === 'error')) {
+            void get().syncWorkspaceNow();
+          }
+        });
         window.addEventListener('pagehide', () => {
           void flushPendingSyncNow();
         });
@@ -1517,12 +1424,27 @@ export const useHubStore = create<HubState>((set, get) => {
       }
     },
 
+    restoreChats: async (chats) => {
+      const scope = activeScope();
+      const agent = get().agents[0] ?? BUILT_IN_AGENTS[0];
+      const copies = chats.map(chat => ({
+        ...createNewConversation(agent), title: chat.title, messages: chat.messages,
+      }));
+      await historyDb.saveChats(copies, scope);
+      if (scope !== activeScope()) return;
+      set(state => ({ conversations: [...copies, ...state.conversations] }));
+      scheduleRemoteSync();
+    },
+
     deleteConversation: async (conversationId) => {
       const scope = activeScope();
       const user = get().authUser;
+      const chat = get().conversations.find(c => c.id === conversationId);
+      if (chat && retentionDays(scope)) await updateTrash(scope, { add: chat });
       await historyDb.deleteConversation(conversationId, scope);
+      if (activeScope() !== scope) return;
       if (user) {
-        void deleteRemoteConversation(user, conversationId);
+        markPending(scope, { kind: 'conversation', id: conversationId });
       }
       set((s) => {
         const remaining = s.conversations.filter((c) => c.id !== conversationId);
@@ -1820,7 +1742,7 @@ export const useHubStore = create<HubState>((set, get) => {
       const scope = activeScope();
       const user = get().authUser;
       if (user) {
-        void deleteRemoteStudyNote(user, noteId);
+        markPending(scope, { kind: 'note', id: noteId });
       }
       set((s) => {
         const next = s.savedStudyNotes.filter((n) => n.id !== noteId);
@@ -2535,7 +2457,7 @@ export const useHubStore = create<HubState>((set, get) => {
                 });
               });
             },
-            onAlwaysAllowTool: (qualifiedKey, opts) => {
+            onAlwaysAllowTool: (qualifiedKey: string, opts?: { duration?: Parameters<typeof durationToExpiresAt>[0]; argPattern?: string }) => {
               const existingTools = get().settings.alwaysAllowedTools;
               const existingRules = pruneExpiredAlwaysAllowRules(
                 get().settings.alwaysAllowedRules ?? []

@@ -11,7 +11,10 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit && eslint .",
     "test": "node --import tsx --test $(find src -name '*.test.ts' | sort)",
-    "verify:free-route": "node --import tsx scripts/verify-free-route.ts"
+    "verify:free-route": "node --import tsx scripts/verify-free-route.ts",
+    "test:e2e": "playwright test",
+    "check:bundle": "node scripts/check-bundle.ts",
+    "test:firestore": "bash scripts/test-firestore.sh"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
@@ -41,6 +44,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@playwright/test": "^1.66.0",
     "@types/express": "^4.17.21",
     "@types/katex": "^0.16.8",
     "@types/node": "^22.14.0",
@@ -53,5 +57,6 @@
     "tsx": "^4.21.0",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.74.0"
-  }
+  },
+  "packageManager": "npm@11.19.1"
 }

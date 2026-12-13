@@ -3,8 +3,8 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
-import { handleCanvasPreviewRequest } from './src/server/canvasPreview';
-import { CANVAS_PREVIEW_PATH } from './src/utils/canvasPreview';
+import { handleCanvasPreviewRequest } from './src/server/canvasPreview.ts';
+import { CANVAS_PREVIEW_PATH } from './src/utils/canvasPreview.ts';
 
 export default defineConfig(() => {
   return {
@@ -20,8 +20,21 @@ export default defineConfig(() => {
         name: 'offline-app-shell',
         apply: 'build',
         generateBundle(_options, bundle) {
-          const assets = Object.keys(bundle).filter(name => name.startsWith('assets/')).map(name => '/' + name);
-          const source = fs.readFileSync(path.resolve(__dirname, 'public/sw.js'), 'utf8');
+          // Include the entry, main tabs and their static dependencies. Large
+          // optional renderers and document generators are cached on first use.
+          const shell = new Set<string>();
+          const include = (name: string) => {
+            const file = bundle[name];
+            if (!file || shell.has(name)) return;
+            shell.add(name);
+            if (file.type === 'chunk') file.imports.forEach(include);
+          };
+          for (const file of Object.values(bundle)) {
+            if (file.type === 'chunk' && (file.isEntry || file.name.endsWith('Screen'))) include(file.fileName);
+            if (file.fileName.endsWith('.css')) include(file.fileName);
+          }
+          const assets = [...shell].sort().map(name => '/' + name);
+          const source = fs.readFileSync(path.resolve(import.meta.dirname, 'public/sw.js'), 'utf8');
           const version = assets.join(',');
           let hash = 0;
           for (const character of version) hash = (Math.imul(31, hash) + character.charCodeAt(0)) | 0;
@@ -39,8 +52,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -51,7 +64,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     optimizeDeps: {

@@ -9,3 +9,7 @@ coverage/
 .data/
 bun.lock
 bun.lockb
+
+test-results/
+playwright-report/
+mobile/dist-ios/

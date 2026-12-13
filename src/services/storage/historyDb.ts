@@ -264,41 +264,40 @@ export const historyDb = {
     });
   },
 
-  async replaceScopeConversations(convs: Conversation[], scope = 'guest'): Promise<void> {
-    const sanitizedList = convs.map(sanitizeConversation);
+  async saveChats(convs: Conversation[], scope: string, replace = false): Promise<void> {
+    const chats = convs.map(sanitizeConversation);
     const db = await openDatabase();
     if (!db) {
-      writeLocalStorageFallback(scope, sanitizedList);
+      if (!globalThis.localStorage) throw new Error('Local history storage unavailable.');
+      const current = replace ? [] : readLocalStorageFallback(scope);
+      globalThis.localStorage.setItem(LS_FALLBACK_PREFIX + scope, JSON.stringify([...chats, ...current]));
       return;
     }
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(SCOPED_STORE_NAME, 'readwrite');
-        const store = tx.objectStore(SCOPED_STORE_NAME);
-        const idx = store.index('scope');
-        const existingKeysReq = idx.getAllKeys(IDBKeyRange.only(scope));
-        existingKeysReq.onsuccess = () => {
-          const keys = (existingKeysReq.result as IDBValidKey[]) ?? [];
-          for (const key of keys) {
-            store.delete(key);
-          }
-          for (const conv of sanitizedList) {
-            const row: ScopedConversationRow = {
-              storageKey: makeStorageKey(scope, conv.id),
-              scope,
-              id: conv.id,
-              updatedAt: conv.updatedAt,
-              conversation: conv,
-            };
-            store.put(row);
-          }
-        };
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SCOPED_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(SCOPED_STORE_NAME);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('Could not save local chat history.'));
+      const write = () => {
+        for (const chat of chats) {
+          const row: ScopedConversationRow = {
+            storageKey: makeStorageKey(scope, chat.id), scope, id: chat.id,
+            updatedAt: chat.updatedAt, conversation: chat,
+          };
+          store.put(row);
+        }
+      };
+      if (!replace) return write();
+      const keys = store.index('scope').getAllKeys(IDBKeyRange.only(scope));
+      keys.onsuccess = () => {
+        for (const key of keys.result) store.delete(key);
+        write();
+      };
     });
+  },
+
+  async replaceScopeConversations(convs: Conversation[], scope = 'guest'): Promise<void> {
+    await this.saveChats(convs, scope, true);
   },
 
   async deleteConversation(id: string, scope = 'guest'): Promise<void> {

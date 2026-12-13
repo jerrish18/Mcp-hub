@@ -88,6 +88,7 @@ async function startServer() {
   try {
     authService = createAuthService({ isProduction });
   } catch (err) {
+    if (!(err instanceof Error) || !err.message.startsWith('AUTH_SESSION_SECRET')) throw err;
     console.warn(
       `[server] ${(err as Error).message} App account routes (/api/auth/*, /api/workspace) disabled until AUTH_SESSION_SECRET is configured; Google Sign-In and local mode remain active.`
     );

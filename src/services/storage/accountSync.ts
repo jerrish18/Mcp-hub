@@ -1,12 +1,15 @@
+import { mergeConversation, messagePages } from './conversationHistory';
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
   query,
   serverTimestamp,
-  setDoc,
+  limit,
+  startAfter,
+  runTransaction,
+  type QueryDocumentSnapshot,
   where,
   writeBatch,
   type DocumentReference,
@@ -22,7 +25,7 @@ import type {
   SavedPrompt,
 } from '../../types';
 import type { SavedStudyNote } from '../../utils/studyTools';
-import { getAppSessionToken, type AuthUser } from '../auth/appAuth';
+import { workspaceRequest, type AuthUser } from '../auth/appAuth';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase/client';
 import {
   chunkArray,
@@ -59,6 +62,7 @@ export {
 };
 
 export interface WorkspaceSnapshot {
+  removed?: string[];
   settings: AppSettings;
   agents: AgentProfile[];
   servers: McpServerConfig[];
@@ -71,6 +75,8 @@ export interface WorkspaceSnapshot {
   updatedAt: number;
 }
 
+const remoteConversationVersions = new Map<string, unknown>();
+const workspaceRevisions = new Map<string, number>();
 const remoteBaselines = new Map<string, RemoteSyncBaseline>();
 const hydratedUids = new Set<string>();
 
@@ -169,13 +175,10 @@ export function mergeWorkspaceSnapshots(
   }
   for (const c of remote.conversations ?? []) {
     const existing = convMap.get(c.id);
-    if (!existing || (c.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
-      convMap.set(c.id, c);
-    } else if (c.messages.length > existing.messages.length && c.updatedAt === existing.updatedAt) {
-      convMap.set(c.id, c);
-    }
+    convMap.set(c.id, existing ? mergeConversation(existing, c) : c);
   }
-  const conversations = Array.from(convMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+  const removed = new Set(remote.removed ?? []);
+  const conversations = Array.from(convMap.values()).filter(c => !removed.has('conversation_' + c.id)).sort((a, b) => b.updatedAt - a.updatedAt);
 
   // Merge saved study notes by id / messageId
   const noteMap = new Map<string, SavedStudyNote>();
@@ -188,7 +191,7 @@ export function mergeWorkspaceSnapshots(
       noteMap.set(n.id, n);
     }
   }
-  const savedStudyNotes = Array.from(noteMap.values())
+  const savedStudyNotes = Array.from(noteMap.values()).filter(n => !removed.has('note_' + n.id))
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, 80);
 
@@ -236,22 +239,27 @@ export function mergeWorkspaceSnapshots(
   };
 }
 
+async function readCollection(uid: string, name: string) {
+  const base = query(collection(db, 'users', uid, name), where('ownerId', '==', uid));
+  const docs: QueryDocumentSnapshot[] = [];
+  for (;;) {
+    const last = docs.at(-1);
+    const page = await getDocs(last ? query(base, startAfter(last), limit(30)) : query(base, limit(30)));
+    docs.push(...page.docs);
+    if (page.size < 30) return docs;
+  }
+}
+
 export async function fetchRemoteWorkspace(
   user: AuthUser
 ): Promise<Partial<WorkspaceSnapshot> | null> {
   if (user.provider === 'app') {
-    const token = getAppSessionToken();
-    if (!token) return null;
-    const res = await fetch('/api/workspace', {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
+    const res = await workspaceRequest(user.id, { method: 'GET' });
     if (!res.ok) {
       throw new Error(`Workspace load failed (${res.status})`);
     }
     const body = (await res.json()) as { workspace: Partial<WorkspaceSnapshot> | null };
+    workspaceRevisions.set(user.id, body.workspace?.updatedAt ?? 0);
     return body.workspace ?? null;
   }
 
@@ -272,9 +280,7 @@ export async function fetchRemoteWorkspace(
   const convsPath = `users/${uid}/conversations`;
   let convDocs;
   try {
-    convDocs = await getDocs(
-      query(collection(db, 'users', uid, 'conversations'), where('ownerId', '==', uid))
-    );
+    convDocs = await readCollection(uid, 'conversations');
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, convsPath);
   }
@@ -282,20 +288,19 @@ export async function fetchRemoteWorkspace(
   const notesPath = `users/${uid}/studyNotes`;
   let noteDocs;
   try {
-    noteDocs = await getDocs(
-      query(collection(db, 'users', uid, 'studyNotes'), where('ownerId', '==', uid))
-    );
+    noteDocs = await readCollection(uid, 'studyNotes');
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, notesPath);
   }
 
+  const removed = (await readCollection(uid, 'deletions')).map(item => item.id);
   const stateData = stateSnap?.exists() ? stateSnap.data() : null;
   const baseline = getOrCreateBaseline(uid);
   baseline.stateExists = Boolean(stateData);
   baseline.convSignatures.clear();
   baseline.noteSignatures.clear();
 
-  const conversations: Conversation[] = convDocs.docs.map((d) => {
+  const conversations: Conversation[] = await Promise.all(convDocs.map(async (d: QueryDocumentSnapshot) => {
     const data = d.data();
     const conv: Conversation = {
       id: String(data.id ?? d.id),
@@ -317,12 +322,24 @@ export async function fetchRemoteWorkspace(
       createdAt: Number(data.clientCreatedAt ?? Date.now()),
       updatedAt: Number(data.clientUpdatedAt ?? Date.now()),
     };
+    remoteConversationVersions.set(d.ref.path, data.updatedAt);
+    const count = data.historyPages ?? 0;
+    if (!Number.isInteger(count) || count < 0 || count >= 400) throw new Error('Invalid chat page count');
+    const earlier: Conversation['messages'] = [];
+    for (let i = 0; i < count; i++) {
+      const page = (await getDoc(doc(d.ref, 'pages', String(i)))).data();
+      if (!page || !Array.isArray(page.messages) || !page.updatedAt?.isEqual(data.updatedAt)) {
+        throw new Error('Chat changed while loading. Sync again to refresh it.');
+      }
+      earlier.push(...page.messages);
+    }
+    conv.messages = earlier.concat(conv.messages);
     const sanitized = sanitizeConversationForSync(conv);
     baseline.convSignatures.set(sanitized.id, computeConversationSignature(sanitized));
     return conv;
-  });
+  }));
 
-  const savedStudyNotes: SavedStudyNote[] = noteDocs.docs.map((d) => {
+  const savedStudyNotes: SavedStudyNote[] = noteDocs.map((d: QueryDocumentSnapshot) => {
     const data = d.data();
     const note: SavedStudyNote = {
       id: String(data.id ?? d.id),
@@ -374,7 +391,7 @@ export async function fetchRemoteWorkspace(
   }
   hydratedUids.add(uid);
 
-  if (!stateData && conversations.length === 0 && savedStudyNotes.length === 0) {
+  if (!stateData && !removed.length && conversations.length === 0 && savedStudyNotes.length === 0) {
     return null;
   }
 
@@ -384,6 +401,7 @@ export async function fetchRemoteWorkspace(
       : conversations.reduce((max, c) => Math.max(max, c.updatedAt), 0);
 
   return {
+    removed,
     settings: stateData?.settings as AppSettings | undefined,
     agents: Array.isArray(stateData?.agents) ? (stateData.agents as AgentProfile[]) : undefined,
     servers: Array.isArray(stateData?.servers) ? (stateData.servers as McpServerConfig[]) : undefined,
@@ -428,34 +446,36 @@ export async function pushRemoteWorkspace(
       .slice(0, 50),
     savedPrompts: sanitizeSavedPromptsForSync(snapshot.savedPrompts ?? []),
     projects: sanitizeProjectsForSync(snapshot.projects ?? []),
-    conversations: snapshot.conversations.slice(0, 150).map(sanitizeConversationForSync),
+    conversations: snapshot.conversations.map(sanitizeConversationForSync),
     savedStudyNotes: snapshot.savedStudyNotes.slice(0, 80).map(sanitizeStudyNoteForSync),
   };
 
   if (user.provider === 'app') {
-    const token = getAppSessionToken();
-    if (!token) throw new Error('App session expired. Sign in again to sync.');
-    const res = await fetch('/api/workspace', {
+    const revision = workspaceRevisions.get(user.id);
+    if (revision === undefined) throw new Error('Load the remote workspace before saving changes.');
+    const res = await workspaceRequest(user.id, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
         'X-MCPHub-UI': '1',
-        Authorization: `Bearer ${token}`,
+        'If-Match': `"${revision}"`,
       },
-      body: JSON.stringify(cleanPayload),
+      body: JSON.stringify({ ...cleanPayload, removed: snapshot.removed }),
     });
     if (!res.ok) {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(errBody.error ?? `Workspace save failed (${res.status})`);
     }
     const body = (await res.json()) as { updatedAt?: number };
-    return body.updatedAt ?? Date.now();
+    if (!body.updatedAt) throw new Error('Missing workspace revision');
+    workspaceRevisions.set(user.id, body.updatedAt);
+    return body.updatedAt;
   }
 
-  // Google account via Firestore — batched & dirty-only writes (no per-doc getDoc!)
+  // Only changed chats need transactional conflict checks.
   const fbUser = auth.currentUser;
   if (!fbUser || fbUser.uid !== user.id || !fbUser.emailVerified) {
-    return Date.now();
+    throw new Error('Sign in with a verified Google account to sync.');
   }
   const uid = fbUser.uid;
   if (!hydratedUids.has(uid)) {
@@ -497,6 +517,8 @@ export async function pushRemoteWorkspace(
       Number.isFinite(conv.updatedAt) && conv.updatedAt > 0 ? conv.updatedAt : Date.now();
     const clientCreatedAt =
       Number.isFinite(conv.createdAt) && conv.createdAt > 0 ? conv.createdAt : clientUpdatedAt;
+    const pages = messagePages(conv.messages);
+    const latest = pages.pop()!;
     const mutableFields: Record<string, unknown> = {
       title: conv.title,
       agentId: conv.agentId,
@@ -508,25 +530,29 @@ export async function pushRemoteWorkspace(
       projectId: conv.projectId ? conv.projectId : null,
       forkedFrom: conv.forkedFrom ?? null,
       codingSession: conv.codingSession ?? null,
-      messages: conv.messages,
+      messages: latest,
       clientUpdatedAt,
       updatedAt: serverTimestamp(),
     };
-    writeItems.push({
-      op: item.op,
-      ref: convRef,
-      createData: {
-        ownerId: uid,
-        id: conv.id,
-        ...mutableFields,
-        clientCreatedAt,
-        createdAt: serverTimestamp(),
-      },
-      updateData: mutableFields,
-      onCommitted: () => {
-        baseline.convSignatures.set(conv.id, item.signature);
-      },
+    const expectedRevision = remoteConversationVersions.get(convRef.path);
+    await runTransaction(db, async tx => {
+      const current = await tx.get(convRef);
+      const old = current.data();
+      if (current.exists() !== (item.op === 'update') ||
+          (old && !old.updatedAt?.isEqual(expectedRevision))) {
+        throw new Error('Chat changed on another device. Sync again to merge changes.');
+      }
+      const oldCount = old?.historyPages ?? 0;
+      if (!Number.isInteger(oldCount) || oldCount < 0 || oldCount >= 400) throw new Error('Invalid chat page count');
+      if (pages.length || oldCount) mutableFields.historyPages = pages.length;
+      pages.forEach((messages, i) => tx.set(doc(convRef, 'pages', String(i)), { messages, updatedAt: serverTimestamp() }));
+      for (let i = pages.length; i < oldCount; i++) tx.delete(doc(convRef, 'pages', String(i)));
+      if (old) tx.update(convRef, mutableFields);
+      else tx.set(convRef, { ownerId: uid, id: conv.id, ...mutableFields, clientCreatedAt, createdAt: serverTimestamp() });
     });
+    const committed = await getDoc(convRef);
+    remoteConversationVersions.set(convRef.path, committed.data()?.updatedAt);
+    baseline.convSignatures.set(conv.id, item.signature);
   }
 
   for (const item of plan.dirtyNotes) {
@@ -578,48 +604,9 @@ export async function pushRemoteWorkspace(
         item.onCommitted();
       }
     } catch (err) {
-      // Self-heal stale baseline mismatches or legacy remote document schemas
-      try {
-        const retryBatch = writeBatch(db);
-        const healedItems: BatchWriteItem[] = [];
-        for (const item of chunk) {
-          const snap = await getDoc(item.ref).catch(() => null);
-          if (snap && snap.exists()) {
-            retryBatch.update(item.ref, item.updateData);
-          } else {
-            retryBatch.set(item.ref, item.createData);
-          }
-          healedItems.push(item);
-        }
-        await retryBatch.commit();
-        for (const item of healedItems) {
-          item.onCommitted();
-        }
-      } catch (retryErr) {
-        // Fallback per-document: if an existing doc has legacy/missing fields (e.g. missing createdAt or extra legacy keys),
-        // recreate it cleanly as the verified owner so one legacy doc cannot block the whole workspace batch.
-        try {
-          for (const item of chunk) {
-            const snap = await getDoc(item.ref).catch(() => null);
-            if (snap && snap.exists()) {
-              try {
-                const singleBatch = writeBatch(db);
-                singleBatch.update(item.ref, item.updateData);
-                await singleBatch.commit();
-              } catch {
-                await deleteDoc(item.ref);
-                await setDoc(item.ref, item.createData);
-              }
-            } else {
-              await setDoc(item.ref, item.createData);
-            }
-            item.onCommitted();
-          }
-        } catch (finalErr) {
-          hydratedUids.delete(uid);
-          handleFirestoreError(finalErr ?? retryErr ?? err, OperationType.WRITE, `users/${uid}/workspace_batch`);
-        }
-      }
+      // A failed write is never evidence that the old document can be discarded.
+      hydratedUids.delete(uid);
+      handleFirestoreError(err, OperationType.WRITE, `users/${uid}/workspace_batch`);
     }
   }
 
@@ -629,25 +616,33 @@ export async function pushRemoteWorkspace(
 export async function deleteRemoteConversation(user: AuthUser, convId: string): Promise<void> {
   if (user.provider !== 'google') return;
   const fbUser = auth.currentUser;
-  if (!fbUser || fbUser.uid !== user.id) return;
+  if (!fbUser || fbUser.uid !== user.id) throw new Error('Sign in again to finish deleting chats.');
   const safeId = sanitizeDocId(convId, 'conv');
-  try {
-    await deleteDoc(doc(db, 'users', fbUser.uid, 'conversations', safeId));
-    remoteBaselines.get(fbUser.uid)?.convSignatures.delete(safeId);
-  } catch {
-    // ignore missing remote doc
-  }
+  const ref = doc(db, 'users', user.id, 'conversations', safeId);
+  await runTransaction(db, async tx => {
+    const snapshot = await tx.get(ref);
+    tx.set(doc(db, 'users', user.id, 'deletions', 'conversation_' + safeId), {
+      ownerId: user.id, deletedAt: serverTimestamp(),
+    });
+    if (!snapshot.exists()) return;
+    const count = snapshot.data().historyPages ?? 0;
+    if (!Number.isInteger(count) || count < 0 || count >= 400) throw new Error('Invalid chat page count');
+    for (let i = 0; i < count; i++) tx.delete(doc(ref, 'pages', String(i)));
+    tx.delete(ref);
+  });
+  remoteConversationVersions.delete(ref.path);
+  remoteBaselines.get(user.id)?.convSignatures.delete(safeId);
 }
 
 export async function deleteRemoteStudyNote(user: AuthUser, noteId: string): Promise<void> {
   if (user.provider !== 'google') return;
-  const fbUser = auth.currentUser;
-  if (!fbUser || fbUser.uid !== user.id) return;
+  if (auth.currentUser?.uid !== user.id) throw new Error('Sign in again to finish deleting notes.');
   const safeId = sanitizeDocId(noteId, 'snote');
-  try {
-    await deleteDoc(doc(db, 'users', fbUser.uid, 'studyNotes', safeId));
-    remoteBaselines.get(fbUser.uid)?.noteSignatures.delete(safeId);
-  } catch {
-    // ignore missing remote doc
-  }
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', user.id, 'deletions', 'note_' + safeId), {
+    ownerId: user.id, deletedAt: serverTimestamp(),
+  });
+  batch.delete(doc(db, 'users', user.id, 'studyNotes', safeId));
+  await batch.commit();
+  remoteBaselines.get(user.id)?.noteSignatures.delete(safeId);
 }

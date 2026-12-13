@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { openDatabase } from './accountDatabase.ts';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
@@ -10,6 +11,7 @@ export interface CreateWorkspaceRouterOptions {
 }
 
 const WorkspacePayloadSchema = z.object({
+  removed: z.array(z.string().min(1).max(160)).max(10000).optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   agents: z.array(z.record(z.string(), z.unknown())).max(60).optional(),
   servers: z.array(z.record(z.string(), z.unknown())).max(60).optional(),
@@ -23,6 +25,7 @@ const WorkspacePayloadSchema = z.object({
 
 export interface StoredWorkspaceSnapshot {
   ownerId: string;
+  removed?: string[];
   settings?: Record<string, unknown>;
   agents?: Array<Record<string, unknown>>;
   servers?: Array<Record<string, unknown>>;
@@ -49,9 +52,24 @@ function resolveSafeUserWorkspacePath(baseDir: string, userId: string): string |
 
 export function createWorkspaceRouter(options: CreateWorkspaceRouterOptions): Router {
   const router = express.Router();
-  router.use(express.json({ limit: '4mb' }));
+  router.use('/workspace', express.json({ limit: '4mb' }));
 
   const baseDir = options.storageDir ?? path.resolve(process.cwd(), '.data', 'workspaces');
+
+  const db = openDatabase(path.join(baseDir, 'workspaces.sqlite'));
+  db.exec('CREATE TABLE IF NOT EXISTS snapshots(owner TEXT PRIMARY KEY, revision INTEGER, data TEXT NOT NULL)');
+  const read = db.prepare('SELECT data FROM snapshots WHERE owner=?');
+  const save = db.prepare(`INSERT INTO snapshots VALUES (?, ?, ?)
+    ON CONFLICT(owner) DO UPDATE SET data=excluded.data, revision=excluded.revision
+    WHERE snapshots.revision=?`);
+  function load(owner: string, legacyFile: string): StoredWorkspaceSnapshot | null {
+    const row = read.get(owner);
+    if (row) return JSON.parse(String(row.data));
+    if (!fs.existsSync(legacyFile)) return null;
+    const legacy = JSON.parse(fs.readFileSync(legacyFile, 'utf8'));
+    if (legacy.ownerId !== owner || !Number.isSafeInteger(legacy.updatedAt)) throw new Error('Invalid workspace');
+    return legacy;
+  }
 
   const requireAuthenticatedAppUser = (
     req: Request,
@@ -94,12 +112,7 @@ export function createWorkspaceRouter(options: CreateWorkspaceRouterOptions): Ro
     }
 
     try {
-      if (!fs.existsSync(targetFile)) {
-        res.json({ workspace: null });
-        return;
-      }
-      const parsed = JSON.parse(fs.readFileSync(targetFile, 'utf8')) as StoredWorkspaceSnapshot;
-      res.json({ workspace: parsed });
+      res.json({ workspace: load(user.id, targetFile) });
     } catch {
       res.status(500).json({ error: 'Unable to read saved workspace.' });
     }
@@ -121,16 +134,22 @@ export function createWorkspaceRouter(options: CreateWorkspaceRouterOptions): Ro
       return;
     }
 
-    let existing: StoredWorkspaceSnapshot | null = null;
+    let existing: StoredWorkspaceSnapshot | null;
     try {
-      if (fs.existsSync(targetFile)) {
-        existing = JSON.parse(fs.readFileSync(targetFile, 'utf8')) as StoredWorkspaceSnapshot;
-      }
+      existing = load(user.id, targetFile);
     } catch {
-      existing = null;
+      res.status(500).json({ error: 'Unable to read existing workspace. No changes saved.' });
+      return;
+    }
+    const revision = existing?.updatedAt ?? 0;
+    if (req.get('if-match') && req.get('if-match') !== `"${revision}"`) {
+      res.status(412).json({ error: 'Workspace changed on another device. Sync again to merge changes.' });
+      return;
     }
 
+    const removed = new Set([...(existing?.removed ?? []), ...(parsed.data.removed ?? [])]);
     const nextSnapshot: StoredWorkspaceSnapshot = {
+      removed: [...removed],
       ownerId: user.id,
       settings: parsed.data.settings ?? existing?.settings,
       agents: parsed.data.agents ?? existing?.agents,
@@ -140,14 +159,16 @@ export function createWorkspaceRouter(options: CreateWorkspaceRouterOptions): Ro
         parsed.data.dismissedDefaultServerIds ?? existing?.dismissedDefaultServerIds,
       savedPrompts: parsed.data.savedPrompts ?? existing?.savedPrompts,
       projects: parsed.data.projects ?? existing?.projects,
-      conversations: parsed.data.conversations ?? existing?.conversations,
-      savedStudyNotes: parsed.data.savedStudyNotes ?? existing?.savedStudyNotes,
-      updatedAt: Date.now(),
+      conversations: (parsed.data.conversations ?? existing?.conversations)?.filter(c => !removed.has('conversation_' + c.id)),
+      savedStudyNotes: (parsed.data.savedStudyNotes ?? existing?.savedStudyNotes)?.filter(n => !removed.has('note_' + n.id)),
+      updatedAt: Math.max(Date.now(), revision + 1),
     };
 
     try {
-      fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-      fs.writeFileSync(targetFile, JSON.stringify(nextSnapshot, null, 2), 'utf8');
+      if (!save.run(user.id, nextSnapshot.updatedAt, JSON.stringify(nextSnapshot), revision).changes) {
+        res.status(412).json({ error: 'Workspace changed. Sync again to merge changes.' });
+        return;
+      }
       res.json({ ok: true, updatedAt: nextSnapshot.updatedAt });
     } catch {
       res.status(500).json({ error: 'Unable to persist workspace to database.' });

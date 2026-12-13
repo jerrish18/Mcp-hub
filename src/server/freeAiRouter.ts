@@ -79,7 +79,7 @@ async function readSafeUpstreamError(upstream: Response, token: string): Promise
 
 export function createFreeAiRouter() {
   const router = Router();
-  router.use(json({ limit: '8mb' }));
+  router.use('/free-ai', json({ limit: '8mb' }));
 
   router.all('/free-ai/:provider/:resource/:action?', async (req, res) => {
     const provider = CLOUD_PROVIDERS.find((value) => value === req.params.provider);

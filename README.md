@@ -77,11 +77,17 @@ See [free provider documentation](docs/free-providers.md) for provider status, e
 
 ---
 
+## Upgrading and deploying
+
+Use Node.js 24.22.3 (see `.nvmrc`) and npm 11.19.1. The server uses Node's built-in SQLite driver. See [storage migration, rollout and rollback](docs/reliability.md) **before updating an existing installation**. Google sync needs the new Firestore rules for archived chat pages and deletion records.
+
+In Settings → Chat backup and recovery, export readable transcripts or import them as new chats. These files contain private text in plain JSON. Diagnostics include only counts, provider status, connectivity and sync state. Recently deleted chats are off by default. You can retain up to 20 deleted chats on this device for 7 or 30 days.
+
 ## Running & Testing Locally
 
 ```bash
 # Install dependencies
-npm install
+npm ci
 
 # Run full lint (tsc + eslint) and all unit tests
 npm run lint
@@ -101,7 +107,7 @@ All native Expo files live in `mobile/` and import the shared core services from
 
 ```bash
 cd mobile
-npm install
+npm ci
 npm install -g eas-cli
 eas login
 eas build -p android --profile preview
@@ -115,7 +121,7 @@ Requires Android Studio + Android SDK + USB debugging enabled on your phone:
 
 ```bash
 cd mobile
-npm install
+npm ci
 npx expo prebuild --platform android
 npx expo run:android --variant release
 ```

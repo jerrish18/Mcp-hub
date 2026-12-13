@@ -196,7 +196,7 @@ function defaultMirrorState(): BridgeWorkspaceMirror {
 
 export function createControlRouter(options: CreateControlRouterOptions = {}): Router {
   const router = express.Router();
-  router.use(express.json({ limit: '1mb' }));
+  router.use(['/control', '/mcp-endpoint'], express.json({ limit: '1mb' }));
 
   const storageFilePath =
     options.storageFilePath ?? path.resolve(process.cwd(), '.data', 'control-keys.json');

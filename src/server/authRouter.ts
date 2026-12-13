@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import { openAccounts } from './accountDatabase.ts';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
@@ -81,14 +81,9 @@ export interface AuthService {
   verifyBearerToken: (authHeader?: string) => PublicAppUser | null;
 }
 
-interface RevokedRecord {
-  jti: string;
-  exp: number;
-}
-
 export function createAuthService(options: CreateAuthRouterOptions = {}): AuthService {
   const router = express.Router();
-  router.use(express.json({ limit: '64kb' }));
+  router.use('/auth', express.json({ limit: '64kb' }));
 
   const isProduction = options.isProduction ?? process.env.NODE_ENV === 'production';
   const rawSecret = (options.sessionSecret ?? process.env.AUTH_SESSION_SECRET ?? '')
@@ -108,75 +103,7 @@ export function createAuthService(options: CreateAuthRouterOptions = {}): AuthSe
     options.revokedTokensFilePath ??
     (storageFilePath ? path.join(path.dirname(storageFilePath), 'revoked-tokens.json') : '');
 
-  const users: StoredAppUser[] = [];
-  const revokedTokens = new Map<string, number>();
-
-  if (storageFilePath) {
-    try {
-      if (fs.existsSync(storageFilePath)) {
-        const parsed = JSON.parse(fs.readFileSync(storageFilePath, 'utf8')) as StoredAppUser[];
-        if (Array.isArray(parsed)) {
-          users.push(...parsed);
-        }
-      }
-    } catch {
-      // ignore unavailable cache file
-    }
-  }
-
-  if (revokedTokensFilePath) {
-    try {
-      if (fs.existsSync(revokedTokensFilePath)) {
-        const parsed = JSON.parse(
-          fs.readFileSync(revokedTokensFilePath, 'utf8')
-        ) as RevokedRecord[];
-        const now = Date.now();
-        if (Array.isArray(parsed)) {
-          for (const entry of parsed) {
-            if (entry && entry.jti && entry.exp > now) {
-              revokedTokens.set(entry.jti, entry.exp);
-            }
-          }
-        }
-      }
-    } catch {
-      // ignore unavailable revocation store
-    }
-  }
-
-  const persistUsers = () => {
-    if (!storageFilePath) return;
-    try {
-      fs.mkdirSync(path.dirname(storageFilePath), { recursive: true });
-      fs.writeFileSync(storageFilePath, JSON.stringify(users, null, 2), 'utf8');
-    } catch {
-      // non-fatal
-    }
-  };
-
-  const persistRevokedTokens = () => {
-    if (!revokedTokensFilePath) return;
-    try {
-      const now = Date.now();
-      const active: RevokedRecord[] = [];
-      for (const [jti, exp] of revokedTokens.entries()) {
-        if (exp > now) {
-          active.push({ jti, exp });
-        } else {
-          revokedTokens.delete(jti);
-        }
-      }
-      fs.mkdirSync(path.dirname(revokedTokensFilePath), { recursive: true });
-      fs.writeFileSync(revokedTokensFilePath, JSON.stringify(active, null, 2), 'utf8');
-    } catch {
-      // non-fatal
-    }
-  };
-
-  const revokeJti = (jti: string, exp: number) => {
-    revokedTokens.set(jti, exp);
-    persistRevokedTokens();
-  };
+  const accounts = openAccounts(storageFilePath, revokedTokensFilePath);
 
   const signToken = (
     user: StoredAppUser,
@@ -235,8 +162,8 @@ export function createAuthService(options: CreateAuthRouterOptions = {}): AuthSe
       if (!parsed.sub || !parsed.jti || !parsed.exp || Date.now() > parsed.exp) {
         return null;
       }
-      if (revokedTokens.has(parsed.jti)) return null;
-      const user = users.find((u) => u.id === parsed.sub);
+      if (accounts.isRevoked(parsed.jti)) return null;
+      const user = accounts.byId(parsed.sub);
       if (!user) return null;
       return { user, jti: parsed.jti, exp: parsed.exp, kind };
     } catch {
@@ -278,7 +205,7 @@ export function createAuthService(options: CreateAuthRouterOptions = {}): AuthSe
       return;
     }
 
-    const exists = users.some((u) => u.email === parsed.data.email);
+    const exists = accounts.byEmail(parsed.data.email);
     if (exists) {
       res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
       return;
@@ -296,8 +223,15 @@ export function createAuthService(options: CreateAuthRouterOptions = {}): AuthSe
       updatedAt: now,
     };
 
-    users.push(user);
-    persistUsers();
+    try {
+      if (!accounts.register(user)) {
+        res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+        return;
+      }
+    } catch {
+      res.status(503).json({ error: 'Could not save account. Please try again.' });
+      return;
+    }
 
     const tokens = issueTokenPair(user);
     res.status(201).json({ ...tokens, user: toPublicUser(user) });
@@ -310,7 +244,7 @@ export function createAuthService(options: CreateAuthRouterOptions = {}): AuthSe
       return;
     }
 
-    const user = users.find((u) => u.email === parsed.data.email);
+    const user = accounts.byEmail(parsed.data.email);
     const valid = user ? await verifyPassword(parsed.data.password, user.saltHex, user.hashHex) : false;
     if (!user || !valid) {
       res.status(401).json({ error: 'Invalid email or password.' });
@@ -328,7 +262,10 @@ export function createAuthService(options: CreateAuthRouterOptions = {}): AuthSe
       res.status(401).json({ error: 'Invalid or expired refresh token.' });
       return;
     }
-    revokeJti(verified.jti, verified.exp);
+    if (!accounts.revoke(verified.jti, verified.exp)) {
+      res.status(401).json({ error: 'Refresh token already used.' });
+      return;
+    }
     const tokens = issueTokenPair(verified.user);
     res.json({ ...tokens, user: toPublicUser(verified.user) });
   });
@@ -347,12 +284,12 @@ export function createAuthService(options: CreateAuthRouterOptions = {}): AuthSe
     const token = authHeader.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() ?? '';
     const verified = token ? verifySessionToken(token) : null;
     if (verified) {
-      revokeJti(verified.jti, verified.exp);
+      accounts.revoke(verified.jti, verified.exp);
     }
     const rawRefresh = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken.trim() : '';
     const verifiedRefresh = rawRefresh ? verifySessionToken(rawRefresh, 'refresh') : null;
     if (verifiedRefresh) {
-      revokeJti(verifiedRefresh.jti, verifiedRefresh.exp);
+      accounts.revoke(verifiedRefresh.jti, verifiedRefresh.exp);
     }
     res.json({ ok: true });
   });

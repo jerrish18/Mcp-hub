@@ -17,7 +17,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
           cache: 'npm'
 
       - name: Install dependencies
@@ -29,8 +29,17 @@ jobs:
       - name: Run unit test suite
         run: npm test
 
+      - name: Verify sync with the local Firestore emulator
+        run: npm run test:firestore
+
       - name: Build production bundle
         run: npm run build
+
+      - name: Check offline bundle and browser workflows
+        run: |
+          npm run check:bundle
+          npx playwright install --with-deps chromium
+          npm run test:e2e
 
       - name: Install mobile dependencies
         run: npm ci --prefix mobile
@@ -41,3 +50,7 @@ jobs:
       - name: Build Android JavaScript bundle
         working-directory: mobile
         run: npx expo export --platform android --max-workers 2 --output-dir dist
+
+      - name: Build iOS JavaScript bundle
+        working-directory: mobile
+        run: npx expo export --platform ios --max-workers 2 --output-dir dist-ios

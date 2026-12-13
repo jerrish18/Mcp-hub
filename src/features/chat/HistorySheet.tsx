@@ -21,6 +21,7 @@ export function HistoryListContent({
   onRename,
   onDelete,
 }: HistoryListContentProps) {
+  const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
@@ -31,6 +32,7 @@ export function HistoryListContent({
 
   return (
     <div className="flex flex-col h-full gap-3">
+      {error && <p role="alert">{error}</p>}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -159,7 +161,12 @@ export function HistoryListContent({
                       </button>
                       <button
                         type="button"
-                        onClick={() => { if (window.confirm(`Delete the conversation “${conv.title}”?`)) void onDelete(conv.id); }}
+                        onClick={async () => {
+                          if (!window.confirm(`Delete the conversation “${conv.title}”?`)) return;
+                          setError('');
+                          try { await onDelete(conv.id); }
+                          catch { setError('Could not delete this chat. Check your device storage and try again.'); }
+                        }}
                         aria-label={`Delete ${conv.title}`}
                         className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
                       >
