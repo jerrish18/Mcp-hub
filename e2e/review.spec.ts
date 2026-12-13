@@ -15,7 +15,6 @@ for (const width of [390,1366]) test('read-only PR Canvas at ' + width, async ({
   });
   await page.goto('/?autostart=1');
   await page.getByRole('navigation',{name:width>800?'Primary navigation':'Mobile navigation'}).getByRole('button',{name:'Chat',exact:true}).click();
-  await page.getByRole("button",{name:/Direct General/}).click();
   const composer = page.locator('textarea').first();
   const ask = async ()=>{
     await composer.fill('What changed in PR #5 in team/hub?');

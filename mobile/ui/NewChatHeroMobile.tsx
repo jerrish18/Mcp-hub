@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Animated, Easing, Pressable, Text, View } from 'react-native';
 import Svg, { Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
-import { Briefcase, Cpu, MessageCircle, SlidersHorizontal, Sparkles, Terminal } from 'lucide-react-native';
+import { Briefcase, Cpu, MessageCircle, Sparkles, Terminal } from 'lucide-react-native';
 import type { ChatMode } from '@core/types';
 import {
   getSelectedNewChatShortcut,
@@ -18,10 +18,10 @@ interface NewChatHeroMobileProps {
   modelLabel: string;
   modelProvider: string;
   activeToolsCount: number;
-  connectedServerCount: number;
+
   onSelectShortcut: (id: NewChatShortcutId) => void;
   onOpenModelPicker: () => void;
-  onOpenToolsSheet: () => void;
+
 }
 
 const ICONS: Record<NewChatShortcutId, typeof MessageCircle> = {
@@ -38,10 +38,10 @@ export function NewChatHeroMobile({
   modelLabel,
   modelProvider,
   activeToolsCount,
-  connectedServerCount,
+
   onSelectShortcut,
   onOpenModelPicker,
-  onOpenToolsSheet,
+
 }: NewChatHeroMobileProps) {
   const theme = useWorkspaceTheme();
   const selectedShortcut = getSelectedNewChatShortcut(chatMode);
@@ -192,27 +192,6 @@ export function NewChatHeroMobile({
           );
         })}
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open MCP tools sheet"
-          onPress={onOpenToolsSheet}
-          style={{
-            minHeight: 44,
-            paddingHorizontal: 13,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: theme.border,
-            backgroundColor: theme.panel,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 6,
-          }}
-        >
-          <SlidersHorizontal size={15} color={theme.muted} />
-          <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '700' }}>
-            MCP ({connectedServerCount})
-          </Text>
-        </Pressable>
       </View>
 
       {/* Active Route & Mode Summary */}

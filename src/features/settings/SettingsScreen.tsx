@@ -68,12 +68,14 @@ function providerBadgeClasses(status?: ProviderKeyStatus | 'unverified_route'): 
 }
 
 export function SettingsScreen({
+  onConnections,
   initialSection,
   onInitialSectionShown,
 }: {
+  onConnections: () => void;
   initialSection?: 'providers';
   onInitialSectionShown?: () => void;
-} = {}) {
+}) {
   const reducedTransparency = useReducedTransparency();
   const [providersOpen, setProvidersOpen] = useState(initialSection === 'providers');
 
@@ -315,6 +317,9 @@ export function SettingsScreen({
           </div>
         </motion.div>
 
+        <button onClick={onConnections} className="flex w-full items-center justify-between rounded-2xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] p-5 text-left font-semibold">
+          Connections <span aria-hidden="true">›</span>
+        </button>
         {/* 1. Account & Cloud Sync */}
         <motion.div variants={cardStaggerItem}>
           <AccordionSection

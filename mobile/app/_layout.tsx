@@ -116,8 +116,9 @@ function WorkspaceNavigation() {
     if (parsed) {
       lastHandledDeepLinkRef.current = incomingUrl;
       router.push({
-        pathname: '/(tabs)/servers',
+        pathname: '/(tabs)/settings',
         params: {
+          section:'connections',
           addUrl: parsed.url,
           addName: parsed.name,
           addAuthType: parsed.authType ?? 'bearer',

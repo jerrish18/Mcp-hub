@@ -167,7 +167,7 @@ function createNewConversation(agent: AgentProfile, modelIdOverride?: string): C
   };
 }
 
-export type HubTabId = 'dashboard' | 'chat' | 'servers' | 'agents' | 'settings';
+export type HubTabId = 'chat' | 'connections' | 'agents' | 'settings';
 
 export type WorkspaceSyncStatus = 'idle' | 'pending' | 'syncing' | 'synced' | 'error';
 
@@ -678,7 +678,7 @@ export const useHubStore = create<HubState>((set, get) => {
     syncStatus: 'idle',
     lastSyncedAt: null,
     syncError: null,
-    activeTab: 'dashboard',
+    activeTab: 'chat',
     servers: initialMeta.servers,
     agents: initialMeta.agents,
     settings: initialMeta.settings,
@@ -753,7 +753,7 @@ export const useHubStore = create<HubState>((set, get) => {
       set({
         authUser: null,
         authGuestMode: false,
-        activeTab: 'dashboard',
+        activeTab: 'chat',
         syncStatus: 'idle',
         lastSyncedAt: null,
         syncError: null,

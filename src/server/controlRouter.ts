@@ -50,7 +50,7 @@ export interface ControlActivityEntry {
 }
 
 export interface BridgeWorkspaceMirror {
-  activeTab: 'dashboard' | 'chat' | 'servers' | 'agents' | 'settings';
+  activeTab: 'chat' | 'connections' | 'agents' | 'settings';
   isRunning: boolean;
   hasPendingApproval: boolean;
   servers: Array<{
@@ -132,7 +132,7 @@ function toPublicKeyInfo(rec: StoredApiKeyRecord): PublicApiKeyInfo {
 
 function defaultMirrorState(): BridgeWorkspaceMirror {
   return {
-    activeTab: 'dashboard',
+    activeTab: 'chat',
     isRunning: false,
     hasPendingApproval: false,
     servers: [
@@ -799,7 +799,7 @@ async function executeHeadlessFallback(
 
     case 'navigate_tab': {
       const tab = String(params.tab ?? '');
-      if (!['dashboard', 'chat', 'servers', 'agents', 'settings'].includes(tab)) {
+      if (!['chat', 'connections', 'agents', 'settings'].includes(tab)) {
         throw new Error(`Invalid tab "${tab}".`);
       }
       mirror.activeTab = tab as BridgeWorkspaceMirror['activeTab'];

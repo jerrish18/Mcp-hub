@@ -191,8 +191,8 @@ export async function executeStoreControlAction(
 
     case 'navigate_tab': {
       const tab = String(params.tab ?? '') as HubTabId;
-      if (!['dashboard', 'chat', 'servers', 'agents', 'settings'].includes(tab)) {
-        throw new Error(`Invalid tab "${tab}". Expected dashboard, chat, servers, agents, or settings.`);
+      if (!['chat', 'connections', 'agents', 'settings'].includes(tab)) {
+        throw new Error(`Invalid tab "${tab}". Expected chat, connections, agents, or settings.`);
       }
       store.setActiveTab(tab);
       return { activeTab: tab };

@@ -43,7 +43,7 @@ import { QuickConnectSheet } from '../servers/QuickConnectSheet';
 import { AppApiKeySection } from '../settings/AppApiKeySection';
 
 interface DashboardScreenProps {
-  onNavigateTab: (tab: 'dashboard' | 'chat' | 'servers' | 'agents' | 'settings') => void;
+  onNavigateTab: (tab: 'chat' | 'connections' | 'agents' | 'settings') => void;
 }
 
 function getServerIcon(srv: McpServerConfig) {
@@ -242,7 +242,7 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
         <motion.section variants={cardStaggerItem} className="dashboard-card-grid">
           <button
             type="button"
-            onClick={() => onNavigateTab('servers')}
+            onClick={() => onNavigateTab('connections')}
             className="hub-glass-card hub-glass-interactive dashboard-stat p-4 text-left"
           >
             <div className="flex items-center justify-between text-xs text-[var(--hub-muted)]">
@@ -257,7 +257,7 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
 
           <button
             type="button"
-            onClick={() => onNavigateTab('servers')}
+            onClick={() => onNavigateTab('connections')}
             className="hub-glass-card hub-glass-interactive dashboard-stat p-4 text-left"
           >
             <div className="flex items-center justify-between text-xs text-[var(--hub-muted)]">
@@ -455,7 +455,7 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
             headerRight={
               <button
                 type="button"
-                onClick={() => onNavigateTab('servers')}
+                onClick={() => onNavigateTab('connections')}
                 className="min-h-[36px] px-3 rounded-full text-xs font-semibold text-[var(--m3-primary)] hover:bg-[var(--m3-primary-container)]/50 whitespace-nowrap"
               >
                 Manage
@@ -548,7 +548,7 @@ export function DashboardScreen({ onNavigateTab }: DashboardScreenProps) {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => onNavigateTab('servers')}
+                            onClick={() => onNavigateTab('connections')}
                             aria-label={`Configure ${srv.name}`}
                             className="workspace-secondary !min-h-[38px]"
                           >

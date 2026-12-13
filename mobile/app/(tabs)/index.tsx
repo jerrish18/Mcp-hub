@@ -1982,21 +1982,33 @@ export default function MobileChatScreen() {
               messages.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : null,
             ]}
             ListEmptyComponent={
-              <NewChatHeroMobile
+              <View style={{gap:12}}><NewChatHeroMobile
                 arcKey={arcKey}
                 chatMode={chatMode}
                 modelLabel={getShortModelName(model)}
                 modelProvider={model.provider}
                 activeToolsCount={activeToolsCount}
-                connectedServerCount={connectedServerCount}
+
                 onSelectShortcut={handleSelectHeroShortcut}
                 onOpenModelPicker={() => {
                   setRolePickerTarget(null);
                   setModelQuery('');
                   setModelPickerOpen(true);
                 }}
-                onOpenToolsSheet={() => setToolsSheetOpen(true)}
               />
+              <View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'center',gap:8}}>
+                {['Draft a reply','Summarize this','Review a PR'].map(label=><Pressable key={label} onPress={()=>{
+                  setInput(label + ' '); inputRef.current?.focus();
+                }}><Text style={{color:theme.accent,padding:10}}>{label}</Text></Pressable>)}
+              </View>
+              {conversations.filter(c=>c.id!==activeConvId && c.messages.length).slice(0,3).map(c=>
+                <Pressable key={c.id} onPress={async ()=>{
+                  await saveMobilePrefs({activeConversationId:c.id,selectedAgentId:c.agentId});
+                  setActiveConvId(c.id); setMessages(c.messages); setChatMode(c.chatMode ?? 'general');
+                  setSelectedModelId(c.modelId); setEffort(c.effort); setCodingSession(c.codingSession);
+                  setKnowledgeSource(c.knowledgeSource ?? 'auto');
+                }}><Text numberOfLines={1} style={{color:theme.muted,padding:8}}>↗  {c.title}</Text></Pressable>)}
+              </View>
             }
             renderItem={({ item }) => {
               if (item.role === 'user') {
@@ -2140,7 +2152,7 @@ export default function MobileChatScreen() {
                       router.push({pathname:'/canvas',params:{url:item.citations?.[0]?.url, revision:item.content.slice(-12)}});
                     }}><Text style={{color:theme.accent,paddingVertical:10}}>Open in Canvas</Text></Pressable>
                   </> : item.content && <ChatReply content={item.content} theme={theme} />}
-                  {item.content === connectPrompt && <Text style={{color:theme.accent}} onPress={()=>router.navigate('/(tabs)/servers')}>Connect GitHub</Text>}
+                  {item.content === connectPrompt && <Text style={{color:theme.accent}} onPress={()=>router.navigate({pathname:'/(tabs)/settings',params:{section:'connections'}})}>Connect GitHub</Text>}
                   {item.error && <Text style={{ color: isDark ? '#fca5a5' : '#991b1b', lineHeight: 20 }}>{item.error}</Text>}
                   {!item.content && !item.error && item.isStreaming && <Text accessibilityLiveRegion="polite" style={{ color: theme.muted }}>Running…</Text>}
                 </View>

@@ -179,7 +179,7 @@ export default function MobileServersScreen() {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView contentContainerStyle={workspaceLayout.page} keyboardShouldPersistTaps="handled">
-        <WorkspaceHeading title="Servers" subtitle="Connect MCP servers and choose which tools your workspace can use." />
+        <WorkspaceHeading title="Connections" subtitle="Connect MCP servers and choose which tools your workspace can use." />
         {statusMsg ? (
           <Text accessibilityLiveRegion="polite" style={{ color: theme.accent, fontSize: 13 }}>{statusMsg}</Text>
         ) : null}
