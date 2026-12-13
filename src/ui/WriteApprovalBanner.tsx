@@ -136,8 +136,8 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
       <div
         className={`px-4 py-3 border-b flex items-start justify-between gap-3 flex-wrap ${
           isDestructive
-            ? 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/70'
-            : 'bg-amber-50/90 dark:bg-amber-950/35 border-amber-200/80 dark:border-amber-900/60'
+            ? 'bg-rose-50 dark:bg-[#2A131C] border-rose-300 dark:border-rose-800'
+            : 'bg-amber-50 dark:bg-[#261E11] border-amber-300 dark:border-amber-800'
         }`}
       >
         <div className="flex items-start gap-3 min-w-0">

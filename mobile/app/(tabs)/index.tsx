@@ -1,5 +1,7 @@
+import { BottomSheetModal } from '../../ui/BottomSheetModal';
 import { ChatReply } from '../../ui/ChatReply';
-import { useWorkspaceTheme, WorkspaceMark, workspaceLayout } from '../../ui/workspace';
+import { NewChatHeroMobile } from '../../ui/NewChatHeroMobile';
+import { useWorkspaceTheme, workspaceLayout } from '../../ui/workspace';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -19,14 +21,20 @@ import {
   Check,
   ChevronDown,
   Cpu,
+  Eye,
   FolderCode,
+  Globe,
   Mic,
   MicOff,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  Server,
+  ShieldCheck,
+  Sparkles,
   Square,
+  Wrench,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -34,10 +42,8 @@ import { fetch as expoFetch } from 'expo/fetch';
 import {
   classifyProviderFailure,
   getAvailableModels,
-  getModelCostTier,
   getOrchestratorModels,
   getUnavailableCatalogModelsWithDetails,
-  isModelManuallyOverridden,
   preserveCatalogForSameCredentials,
   retainTransientCatalogRoutes,
   syncLiveProviderModels,
@@ -53,6 +59,12 @@ import {
   supportsCodingRole,
 } from '@core/services/llm/codingOrchestrator';
 import { WorkspaceVfs } from '@core/services/llm/toolHarness';
+import type { NewChatShortcutId } from '@core/utils/chatUiHelpers';
+import {
+  getConversationDraft,
+  getModelCapabilitySummary,
+  setConversationDraft,
+} from '@core/utils/modelCapabilities';
 import { safeErrorMessage } from '@core/utils/redact';
 import {
   CODING_ROLE_METADATA,
@@ -80,10 +92,9 @@ import type {
   CodingSessionState,
   Conversation,
   EffortLevel,
+  KnowledgeSourceMode,
   McpServerConfig,
   ModelConfig,
-  ModelCostTier,
-  ModelRoute,
   ProviderKeys,
   ProviderKeyStatus,
   ProviderValidationResult,
@@ -143,17 +154,6 @@ function buildHistoryFromMessages(msgs: ChatMessage[]): LlmConversationItem[] {
   return items;
 }
 
-function formatCostTierLabel(tier: ModelCostTier): string {
-  switch (tier) {
-    case 'zero_cost':
-      return 'Zero-cost route';
-    case 'free_tier_key':
-      return 'Free-tier API key';
-    case 'paid_override':
-      return 'Manual override · may bill';
-  }
-}
-
 const DEFAULT_ORCHESTRATION: CodeOrchestrationSettings = DEFAULT_SETTINGS.codeOrchestration ?? {
   mode: 'custom',
   roles: { architect: null, coder: null, reviewer: null },
@@ -174,9 +174,12 @@ export default function MobileChatScreen() {
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [effort, setEffort] = useState<EffortLevel>('medium');
   const [chatMode, setChatMode] = useState<ChatMode>('professional');
+  const [knowledgeSource, setKnowledgeSource] = useState<KnowledgeSourceMode>('auto');
   const [selectedModelId, setSelectedModelId] = useState<string | undefined>();
   const [codingSession, setCodingSession] = useState<CodingSessionState | undefined>(undefined);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
+  const [arcKey, setArcKey] = useState('mobile_arc_initial');
   const [rolePickerTarget, setRolePickerTarget] = useState<CodingRole | null>(null);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'files' | 'diffs' | 'trace'>('files');
@@ -189,7 +192,7 @@ export default function MobileChatScreen() {
   const [providerValidation, setProviderValidation] = useState<Partial<Record<CloudProvider, ProviderValidationResult>>>({});
   const [modelFailures, setModelFailures] = useState<Record<string, { status: ProviderKeyStatus; badge: string; detail: string }>>({});
   const [showReasoning, setShowReasoning] = useState<string | null>(null);
-  const [input, setInput] = useState('');
+  const [draftsByConvId, setDraftsByConvId] = useState<Record<string, string>>({});
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [running, setRunning] = useState(false);
   const [abortCtrl, setAbortCtrl] = useState<AbortController | null>(null);
@@ -208,6 +211,16 @@ export default function MobileChatScreen() {
 
   latestMessagesRef.current = messages;
   latestSessionRef.current = codingSession;
+
+  const activeConvKey = activeConvId ?? '__new__';
+  const input = getConversationDraft(draftsByConvId, activeConvKey);
+  const setInput = (nextOrUpdater: string | ((prev: string) => string)) => {
+    setDraftsByConvId((prevDrafts) => {
+      const current = getConversationDraft(prevDrafts, activeConvKey);
+      const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(current) : nextOrUpdater;
+      return setConversationDraft(prevDrafts, activeConvKey, next);
+    });
+  };
 
   const agent = agents.find((a) => a.id === selectedAgentId) ?? agents[0] ?? BUILT_IN_AGENTS[0];
   const model = getModelById(selectedModelId ?? agent.defaultModelId, cloudModels);
@@ -282,7 +295,7 @@ export default function MobileChatScreen() {
         modelId,
         effort,
         chatMode: mode,
-        knowledgeSource: 'auto',
+        knowledgeSource,
         studyInstructions: agent.studyInstructions ?? '',
         messages: nextMessages,
         codingSession: nextSession,
@@ -296,7 +309,7 @@ export default function MobileChatScreen() {
         await saveMobilePrefs({ activeConversationId: conv.id });
       }
     },
-    [activeConvId, agent, chatMode, conversations, effort, model.id]
+    [activeConvId, agent, chatMode, conversations, effort, knowledgeSource, model.id]
   );
 
   useEffect(() => {
@@ -345,6 +358,7 @@ export default function MobileChatScreen() {
         setMessages(chosen.messages);
         setEffort(chosen.effort);
         setChatMode(chosen.chatMode ?? 'professional');
+        setKnowledgeSource(chosen.knowledgeSource ?? 'auto');
         setSelectedModelId(chosen.modelId);
         setCodingSession(chosen.codingSession);
       } else {
@@ -488,8 +502,25 @@ export default function MobileChatScreen() {
     await saveMobilePrefs({ activeConversationId: conv.id });
     setConversations((prev) => [conv, ...prev]);
     setActiveConvId(conv.id);
+    setKnowledgeSource('auto');
     setMessages([]);
     setCodingSession(conv.codingSession);
+    setArcKey(`mobile_arc_${conv.id}`);
+  };
+
+  const handleSelectHeroShortcut = (shortcutId: NewChatShortcutId) => {
+    const nextMode: ChatMode =
+      shortcutId === 'chat' ? 'general' : shortcutId === 'code' ? 'coding' : 'professional';
+    setChatMode(nextMode);
+    void persistConvSnapshot(messages, undefined, nextMode, model.id);
+  };
+
+  const handleToggleServerEnabled = async (serverId: string) => {
+    const next = servers.map((srv) =>
+      srv.id === serverId ? { ...srv, enabled: !srv.enabled } : srv
+    );
+    setServers(next);
+    await saveMobilePrefs({ servers: next });
   };
 
   const handleCycleAgent = async () => {
@@ -1030,6 +1061,13 @@ export default function MobileChatScreen() {
   const activePickerModelId = rolePickerTarget
     ? resolveCodingRoleModel(rolePickerTarget, orchestration, orchestratorModels, model.id).model.id
     : model.id;
+  const connectedServerCount = servers.filter((s) => s.enabled && s.status === 'connected').length;
+  const activeToolsCount =
+    chatMode === 'professional' || chatMode === 'coding'
+      ? servers
+          .filter((s) => s.enabled && s.status === 'connected')
+          .reduce((sum, s) => sum + s.tools.filter((t) => !s.disabledTools?.includes(t.name)).length, 0)
+      : 0;
 
   const workspaceDetails = workspaceOpen && (
     <View style={{ flex: 1, minWidth: 0 }}>
@@ -1361,110 +1399,136 @@ export default function MobileChatScreen() {
         </View>
       )}
 
-      {/* Model & Route Picker Modal */}
-      <Modal
+      {/* Model & Route Picker Bottom Sheet */}
+      <BottomSheetModal
         visible={modelPickerOpen && !pendingApproval}
-        animationType={theme.reduceMotion ? 'none' : 'slide'}
-        onRequestClose={() => {
+        onClose={() => {
           setModelPickerOpen(false);
           setRolePickerTarget(null);
         }}
+        title={rolePickerTarget ? `Choose ${CODING_ROLE_METADATA[rolePickerTarget].label} Model` : 'Choose AI Model'}
+        subtitle="Verified capabilities and availability status"
       >
-        <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16 }}>
-            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 18, fontWeight: '700', flex: 1 }}>
-              {rolePickerTarget ? `Choose ${CODING_ROLE_METADATA[rolePickerTarget].label} Model` : 'Choose AI Model'}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                setModelPickerOpen(false);
-                setRolePickerTarget(null);
-              }}
-              style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
-            >
-              <Text style={{ color: theme.text, fontWeight: '600' }}>Close</Text>
-            </Pressable>
-          </View>
-          <View style={[workspaceLayout.page, { paddingVertical: 8 }]}>
-            <TextInput value={modelQuery} onChangeText={setModelQuery} autoCorrect={false}
-              placeholder="Search models or providers" accessibilityLabel="Search models"
-              placeholderTextColor={theme.muted}
-              style={{ minHeight: 44, color: theme.text, borderWidth: 1, borderColor: theme.controlBorder,
-                backgroundColor: theme.panel, paddingHorizontal: 12, borderRadius: 12 }} />
-            <Pressable accessibilityRole="button" onPress={() => {
+        <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 8 }}>
+          <TextInput
+            value={modelQuery}
+            onChangeText={setModelQuery}
+            autoCorrect={false}
+            placeholder="Search models or providers"
+            accessibilityLabel="Search models"
+            placeholderTextColor={theme.muted}
+            style={{
+              minHeight: 44,
+              color: theme.text,
+              borderWidth: 1,
+              borderColor: theme.controlBorder,
+              backgroundColor: theme.background,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+            }}
+          />
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
               setModelPickerOpen(false);
               setRolePickerTarget(null);
               router.navigate({ pathname: '/(tabs)/settings', params: { section: 'providers' } });
-            }} style={{ minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 12,
-              borderRadius: 12, backgroundColor: theme.mutedPanel }}>
-              <Text style={{ color: theme.text, fontWeight: '600' }}>Provider settings</Text>
-            </Pressable>
-          </View>
-          <FlatList
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={[workspaceLayout.page, { paddingVertical: 8 }]}
-            data={visibleModels}
-            ListEmptyComponent={<Text style={{ color: theme.muted, padding: 8 }}>No available models match this search.</Text>}
-            ListHeaderComponent={
-              rolePickerTarget ? (
+            }}
+            style={{
+              minHeight: 44,
+              alignSelf: 'flex-start',
+              justifyContent: 'center',
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              backgroundColor: theme.mutedPanel,
+            }}
+          >
+            <Text style={{ color: theme.text, fontWeight: '600', fontSize: 12 }}>Provider settings</Text>
+          </Pressable>
+        </View>
+        <FlatList
+          keyboardShouldPersistTaps="handled"
+          style={{ maxHeight: 460 }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 10 }}
+          data={visibleModels}
+          ListEmptyComponent={
+            <Text style={{ color: theme.muted, padding: 8 }}>No available models match this search.</Text>
+          }
+          ListHeaderComponent={
+            rolePickerTarget ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  updateSettingsPersisted({
+                    codeOrchestration: {
+                      ...orchestration,
+                      mode: 'custom',
+                      roles: { ...orchestration.roles, [rolePickerTarget]: null },
+                    },
+                  });
+                  setModelPickerOpen(false);
+                  setRolePickerTarget(null);
+                }}
+                style={{
+                  minHeight: 44,
+                  padding: 12,
+                  borderRadius: 12,
+                  backgroundColor: theme.background,
+                  borderWidth: 1,
+                  borderColor: !orchestration.roles[rolePickerTarget] ? theme.accent : theme.border,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <Text style={{ color: theme.text, fontWeight: '600' }}>
+                  Automatic {CODING_ROLE_METADATA[rolePickerTarget].label} model
+                </Text>
+                {!orchestration.roles[rolePickerTarget] && <Check size={16} color={theme.accent} />}
+              </Pressable>
+            ) : null
+          }
+          ListFooterComponent={
+            visibleUnavailable.length ? (
+              <View style={{ paddingVertical: 8, gap: 8 }}>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => {
-                    updateSettingsPersisted({
-                      codeOrchestration: {
-                        ...orchestration,
-                        mode: 'custom',
-                        roles: { ...orchestration.roles, [rolePickerTarget]: null },
-                      },
-                    });
-                    setModelPickerOpen(false);
-                    setRolePickerTarget(null);
-                  }}
-                  style={{
-                    minHeight: 44,
-                    padding: 12,
-                    borderRadius: 12,
-                    backgroundColor: theme.panel,
-                    borderWidth: 1,
-                    borderColor: !orchestration.roles[rolePickerTarget] ? theme.accent : theme.border,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                  }}
+                  accessibilityState={{ expanded: showUnavailableModels }}
+                  onPress={() => setShowUnavailableModels((value) => !value)}
+                  style={{ minHeight: 44, justifyContent: 'center' }}
                 >
                   <Text style={{ color: theme.text, fontWeight: '600' }}>
-                    Automatic {CODING_ROLE_METADATA[rolePickerTarget].label} model
+                    Unavailable / Unverified models ({visibleUnavailable.length})
                   </Text>
-                  {!orchestration.roles[rolePickerTarget] && <Check size={16} color={theme.accent} />}
-                </Pressable>
-              ) : null
-            }
-            ListFooterComponent={visibleUnavailable.length ? (
-              <View style={{ paddingVertical: 12, gap: 8 }}>
-                <Pressable accessibilityRole="button" accessibilityState={{ expanded: showUnavailableModels }}
-                  onPress={() => setShowUnavailableModels((value) => !value)}
-                  style={{ minHeight: 44, justifyContent: 'center' }}>
-                  <Text style={{ color: theme.text, fontWeight: '600' }}>Unavailable / Unverified models ({visibleUnavailable.length})</Text>
                 </Pressable>
                 {showUnavailableModels && (
                   <View style={{ gap: 8 }}>
-                    <Text style={{ color: theme.muted }}>Models with valid API keys can be enabled manually below.</Text>
+                    <Text style={{ color: theme.muted, fontSize: 12 }}>
+                      Models with valid API keys can be enabled manually below.
+                    </Text>
                     {visibleUnavailable.map((entry) => (
                       <View
                         key={entry.model.id}
                         style={{
                           padding: 12,
                           borderRadius: 12,
-                          backgroundColor: theme.panel,
+                          backgroundColor: theme.background,
                           borderWidth: 1,
                           borderColor: theme.border,
                           gap: 6,
                         }}
                       >
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                          <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{entry.model.label}</Text>
-                          <Text style={{ color: entry.status === 'invalid_key' ? theme.danger : theme.warning, fontSize: 11, fontWeight: '700' }}>
+                          <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>
+                            {entry.model.label}
+                          </Text>
+                          <Text
+                            style={{
+                              color: entry.status === 'invalid_key' ? theme.danger : theme.warning,
+                              fontSize: 11,
+                              fontWeight: '700',
+                            }}
+                          >
                             {entry.badge}
                           </Text>
                         </View>
@@ -1483,7 +1547,9 @@ export default function MobileChatScreen() {
                               alignSelf: 'flex-start',
                             }}
                           >
-                            <Text style={{ color: theme.onAccentSurface, fontWeight: '600', fontSize: 12 }}>Enable Model</Text>
+                            <Text style={{ color: theme.onAccentSurface, fontWeight: '600', fontSize: 12 }}>
+                              Enable Model
+                            </Text>
                           </Pressable>
                         )}
                       </View>
@@ -1491,114 +1557,375 @@ export default function MobileChatScreen() {
                   </View>
                 )}
               </View>
-            ) : null}
-            keyExtractor={(entry) => entry.id}
-            renderItem={({ item }) => {
-              const overridden = isModelManuallyOverridden(item.id, settings.manualModelOverrides);
-              const costTier = getModelCostTier(item, settings.manualModelOverrides ?? []);
-              const incompatible = Boolean(rolePickerTarget && !supportsCodingRole(item, rolePickerTarget));
-              const uniqueRoutes = item.routes?.length
-                ? [...new Map<CloudProvider, ModelRoute>(item.routes.map((r) => [r.provider, r])).values()]
-                : [];
-              const preferredProv =
-                settings.preferredRoutes?.[normalizeModelId(item.id)] ??
-                (item.provider !== 'local' && item.provider !== 'demo' ? item.provider : undefined);
-              const isSelected = normalizeModelId(item.id) === normalizeModelId(activePickerModelId);
+            ) : null
+          }
+          keyExtractor={(entry) => entry.id}
+          renderItem={({ item }) => {
+            const summary = getModelCapabilitySummary({
+              model: item,
+              preferredRoutes: settings.preferredRoutes ?? {},
+              providerValidation,
+              modelFailures,
+              manualModelOverrides: settings.manualModelOverrides ?? [],
+              providerKeys: catalogKeys.current,
+            });
+            const incompatible = Boolean(rolePickerTarget && !supportsCodingRole(item, rolePickerTarget));
+            const isSelected = normalizeModelId(item.id) === normalizeModelId(activePickerModelId);
+            const toneColor =
+              summary.availabilityTone === 'valid'
+                ? theme.success
+                : summary.availabilityTone === 'danger'
+                  ? theme.danger
+                  : summary.availabilityTone === 'warning'
+                    ? theme.warning
+                    : theme.muted;
 
+            return (
+              <View
+                style={{
+                  padding: 12,
+                  borderRadius: 14,
+                  backgroundColor: isSelected ? theme.accentSurface : theme.background,
+                  borderWidth: isSelected ? 1.5 : 1,
+                  borderColor: isSelected ? theme.accent : theme.border,
+                  gap: 8,
+                  opacity: incompatible ? 0.6 : 1,
+                }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                  disabled={incompatible}
+                  onPress={() => {
+                    if (rolePickerTarget) {
+                      updateSettingsPersisted({
+                        codeOrchestration: {
+                          ...orchestration,
+                          mode: 'custom',
+                          roles: { ...orchestration.roles, [rolePickerTarget]: item.id },
+                        },
+                      });
+                    } else {
+                      setSelectedModelId(item.id);
+                      void persistConvSnapshot(messages, undefined, chatMode, item.id);
+                    }
+                    setModelPickerOpen(false);
+                    setRolePickerTarget(null);
+                  }}
+                  style={{ minHeight: 44, justifyContent: 'center', gap: 5 }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <Text style={{ color: theme.text, fontWeight: '700', flex: 1 }}>
+                      {getShortModelName(item)}
+                    </Text>
+                    <Text style={{ color: toneColor, fontSize: 11, fontWeight: '700' }}>
+                      {summary.availabilityLabel}
+                    </Text>
+                    {isSelected && (
+                      <View
+                        style={{
+                          paddingHorizontal: 7,
+                          paddingVertical: 3,
+                          borderRadius: 6,
+                          backgroundColor: theme.accent,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 3,
+                        }}
+                      >
+                        <Check size={12} color={theme.onAccent} />
+                        <Text style={{ color: theme.onAccent, fontSize: 10, fontWeight: '700' }}>Active</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={{ color: theme.muted, fontSize: 12 }}>
+                    {summary.contextLabel} · {summary.costLabel}
+                  </Text>
+                  {(summary.tools || summary.vision || summary.webSearch) && (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 2 }}>
+                      {summary.tools && (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            paddingHorizontal: 7,
+                            paddingVertical: 3,
+                            borderRadius: 6,
+                            backgroundColor: theme.mutedPanel,
+                            borderWidth: 1,
+                            borderColor: theme.border,
+                          }}
+                        >
+                          <Wrench size={11} color={theme.accent} />
+                          <Text style={{ color: theme.text, fontSize: 11, fontWeight: '600' }}>Tools</Text>
+                        </View>
+                      )}
+                      {summary.vision && (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            paddingHorizontal: 7,
+                            paddingVertical: 3,
+                            borderRadius: 6,
+                            backgroundColor: theme.mutedPanel,
+                            borderWidth: 1,
+                            borderColor: theme.border,
+                          }}
+                        >
+                          <Eye size={11} color={theme.secondaryAccent} />
+                          <Text style={{ color: theme.text, fontSize: 11, fontWeight: '600' }}>Vision</Text>
+                        </View>
+                      )}
+                      {summary.webSearch && (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            paddingHorizontal: 7,
+                            paddingVertical: 3,
+                            borderRadius: 6,
+                            backgroundColor: theme.mutedPanel,
+                            borderWidth: 1,
+                            borderColor: theme.border,
+                          }}
+                        >
+                          <Globe size={11} color={theme.success} />
+                          <Text style={{ color: theme.text, fontSize: 11, fontWeight: '600' }}>Web Search</Text>
+                        </View>
+                      )}
+                    </View>
+                  )}
+                  {incompatible && (
+                    <Text style={{ color: theme.warning, fontSize: 12 }}>
+                      This coding role requires tool calling.
+                    </Text>
+                  )}
+                  {item.routes?.some((route) => route.dataTerms) ? (
+                    <Text style={{ color: theme.muted, fontSize: 12 }}>
+                      A free route may retain prompts for training.
+                    </Text>
+                  ) : null}
+                </Pressable>
+
+                {summary.uniqueRoutes.length > 1 && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      flexWrap: 'wrap',
+                      gap: 6,
+                      paddingTop: 6,
+                      borderTopWidth: 1,
+                      borderTopColor: theme.border,
+                    }}
+                  >
+                    {summary.uniqueRoutes.map((route) => {
+                      const routeActive = summary.activeRoute?.provider === route.provider;
+                      return (
+                        <Pressable
+                          key={route.provider}
+                          accessibilityRole="button"
+                          onPress={() => handleSelectPreferredRoute(item.id, route.provider)}
+                          style={{
+                            minHeight: 44,
+                            justifyContent: 'center',
+                            paddingHorizontal: 10,
+                            borderRadius: 8,
+                            backgroundColor: routeActive ? theme.accent : theme.mutedPanel,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: routeActive ? theme.onAccent : theme.text,
+                              fontSize: 11,
+                              fontWeight: '600',
+                            }}
+                          >
+                            {PROVIDER_INFO[route.provider].name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {summary.overridden && (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => toggleMobileManualOverride(item.id)}
+                    style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}
+                  >
+                    <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '600' }}>
+                      Disable manual override
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            );
+          }}
+        />
+      </BottomSheetModal>
+
+      {/* MCP Tools & Grounding Bottom Sheet */}
+      <BottomSheetModal
+        visible={toolsSheetOpen && !pendingApproval}
+        onClose={() => setToolsSheetOpen(false)}
+        title="MCP Tools & Grounding"
+        subtitle={`${activeToolsCount} active tool${activeToolsCount === 1 ? '' : 's'} · ${connectedServerCount} connected`}
+      >
+        <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ padding: 16, gap: 16 }}>
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: theme.muted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase' }}>
+              MCP Servers
+            </Text>
+            {servers.map((srv) => {
+              const connected = srv.status === 'connected';
+              const readyCount = srv.tools.filter((t) => !srv.disabledTools?.includes(t.name)).length;
               return (
                 <View
+                  key={srv.id}
                   style={{
                     padding: 12,
                     borderRadius: 12,
-                    backgroundColor: theme.panel,
                     borderWidth: 1,
-                    borderColor: isSelected ? theme.accent : theme.border,
-                    gap: 8,
-                    opacity: incompatible ? 0.6 : 1,
+                    borderColor: srv.enabled && connected ? theme.accent : theme.border,
+                    backgroundColor: theme.background,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
                   }}
                 >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                    <Server size={16} color={connected ? theme.accent : theme.muted} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>{srv.name}</Text>
+                      <Text style={{ color: theme.muted, fontSize: 11 }}>
+                        {connected ? `${readyCount} tools ready` : srv.status}
+                      </Text>
+                    </View>
+                  </View>
                   <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected }}
-                    disabled={incompatible}
-                    onPress={() => {
-                      if (rolePickerTarget) {
-                        updateSettingsPersisted({
-                          codeOrchestration: {
-                            ...orchestration,
-                            mode: 'custom',
-                            roles: { ...orchestration.roles, [rolePickerTarget]: item.id },
-                          },
-                        });
-                      } else {
-                        setSelectedModelId(item.id);
-                        void persistConvSnapshot(messages, undefined, chatMode, item.id);
-                      }
-                      setModelPickerOpen(false);
-                      setRolePickerTarget(null);
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: srv.enabled }}
+                    onPress={() => void handleToggleServerEnabled(srv.id)}
+                    style={{
+                      minHeight: 44,
+                      minWidth: 76,
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                      paddingHorizontal: 12,
+                      borderRadius: 10,
+                      backgroundColor: srv.enabled ? theme.accentSurface : theme.mutedPanel,
+                      borderWidth: 1,
+                      borderColor: srv.enabled ? theme.accent : theme.border,
                     }}
-                    style={{ minHeight: 44, justifyContent: 'center', gap: 2 }}
                   >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>
-                        {item.label}{overridden ? ' (Manual Override)' : ''}
-                      </Text>
-                      {isSelected && <Check size={16} color={theme.accent} />}
-                    </View>
-                    <Text style={{ color: theme.muted, fontSize: 12 }}>
-                      {Math.round(item.contextWindow / 1000)}K ctx · {formatCostTierLabel(costTier)}
-                    </Text>
-                    {incompatible && (
-                      <Text style={{ color: theme.warning, fontSize: 12 }}>
-                        This coding role requires tool calling.
-                      </Text>
-                    )}
-                    {item.routes?.some((route) => route.dataTerms) ? (
-                      <Text style={{ color: theme.muted, fontSize: 12 }}>A free route may retain prompts for training.</Text>
-                    ) : null}
-                  </Pressable>
-
-                  {uniqueRoutes.length > 1 && (
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 4, borderTopWidth: 1, borderTopColor: theme.border }}>
-                      {uniqueRoutes.map((route) => {
-                        const routeActive = (preferredProv ?? uniqueRoutes[0].provider) === route.provider;
-                        return (
-                          <Pressable
-                            key={route.provider}
-                            accessibilityRole="button"
-                            onPress={() => handleSelectPreferredRoute(item.id, route.provider)}
-                            style={{
-                              minHeight: 44,
-                              justifyContent: 'center',
-                              paddingHorizontal: 10,
-                              borderRadius: 8,
-                              backgroundColor: routeActive ? theme.accent : theme.mutedPanel,
-                            }}
-                          >
-                            <Text style={{ color: routeActive ? theme.onAccent : theme.text, fontSize: 11, fontWeight: '600' }}>
-                              {PROVIDER_INFO[route.provider].name}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  )}
-
-                  {overridden && (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => toggleMobileManualOverride(item.id)}
-                      style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}
+                    <Text
+                      style={{
+                        color: srv.enabled ? theme.onAccentSurface : theme.text,
+                        fontSize: 12,
+                        fontWeight: '700',
+                      }}
                     >
-                      <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '600' }}>Disable manual override</Text>
-                    </Pressable>
-                  )}
+                      {srv.enabled ? 'Enabled' : 'Disabled'}
+                    </Text>
+                  </Pressable>
                 </View>
               );
+            })}
+          </View>
+
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: theme.muted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase' }}>
+              Knowledge Source
+            </Text>
+            {(
+              [
+                { id: 'auto', label: 'Auto', hint: 'Balanced context selection', Icon: Sparkles },
+                { id: 'uploaded', label: 'Uploaded Files', hint: 'Prioritize attached documents', Icon: FolderCode },
+                {
+                  id: 'web',
+                  label: 'Web Search',
+                  hint:
+                    model.provider === 'gemini'
+                      ? 'Google Search grounding enabled'
+                      : 'Switch to a Gemini model for live web grounding',
+                  Icon: Globe,
+                },
+                { id: 'general', label: 'AI Knowledge', hint: 'Model training without extra grounding', Icon: Cpu },
+              ] as const
+            ).map(({ id, label, hint, Icon }) => {
+              const selected = knowledgeSource === id;
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setKnowledgeSource(id)}
+                  style={{
+                    minHeight: 48,
+                    padding: 12,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: selected ? theme.accent : theme.border,
+                    backgroundColor: selected ? theme.accentSurface : theme.background,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                    <Icon size={16} color={selected ? theme.accent : theme.muted} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>{label}</Text>
+                      <Text style={{ color: theme.muted, fontSize: 11 }}>{hint}</Text>
+                    </View>
+                  </View>
+                  {selected && <Check size={16} color={theme.accent} />}
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityState={{ checked: settings.confirmBeforeWrite }}
+            onPress={() => updateSettingsPersisted({ confirmBeforeWrite: !settings.confirmBeforeWrite })}
+            style={{
+              minHeight: 48,
+              padding: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: theme.border,
+              backgroundColor: theme.background,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
             }}
-          />
-        </SafeAreaView>
-      </Modal>
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+              <ShieldCheck size={18} color={theme.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>
+                  Confirm before write tools
+                </Text>
+                <Text style={{ color: theme.muted, fontSize: 11 }}>
+                  Pause before executing mutating MCP actions
+                </Text>
+              </View>
+            </View>
+            <Text style={{ color: settings.confirmBeforeWrite ? theme.accent : theme.muted, fontWeight: '700', fontSize: 12 }}>
+              {settings.confirmBeforeWrite ? 'On' : 'Off'}
+            </Text>
+          </Pressable>
+        </ScrollView>
+      </BottomSheetModal>
 
       {!dockWorkspace && (
         <Modal visible={workspaceOpen && !pendingApproval} animationType={theme.reduceMotion ? 'none' : 'slide'}
@@ -1609,7 +1936,10 @@ export default function MobileChatScreen() {
         </Modal>
       )}
 
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, flexDirection: 'row' }}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1, flexDirection: 'row' }}
+      >
         <View style={{ flex: 1, minWidth: 0 }}>
           <FlatList
             ref={threadRef}
@@ -1623,15 +1953,26 @@ export default function MobileChatScreen() {
               if (followLatest.current && messages.length) threadRef.current?.scrollToEnd({ animated: false });
             }}
             keyExtractor={(m) => m.id}
-            contentContainerStyle={workspaceLayout.thread}
+            contentContainerStyle={[
+              workspaceLayout.thread,
+              messages.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : null,
+            ]}
             ListEmptyComponent={
-              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 24 }}>
-                <WorkspaceMark size={54} />
-                <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 24, fontWeight: '700', textAlign: 'center' }}>
-                  What are we working on?
-                </Text>
-                <Text style={{ color: theme.muted, textAlign: 'center' }}>Start with a task or question for {agent.name}.</Text>
-              </View>
+              <NewChatHeroMobile
+                arcKey={arcKey}
+                chatMode={chatMode}
+                modelLabel={getShortModelName(model)}
+                modelProvider={model.provider}
+                activeToolsCount={activeToolsCount}
+                connectedServerCount={connectedServerCount}
+                onSelectShortcut={handleSelectHeroShortcut}
+                onOpenModelPicker={() => {
+                  setRolePickerTarget(null);
+                  setModelQuery('');
+                  setModelPickerOpen(true);
+                }}
+                onOpenToolsSheet={() => setToolsSheetOpen(true)}
+              />
             }
             renderItem={({ item }) => {
               if (item.role === 'user') {
@@ -1828,6 +2169,24 @@ export default function MobileChatScreen() {
               </View>
             ) : null}
             <View style={workspaceLayout.composer}>
+              <Pressable
+                onPress={() => setToolsSheetOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Open MCP tools and knowledge settings"
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  borderRadius: 16,
+                  backgroundColor: theme.mutedPanel,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  paddingHorizontal: 10,
+                }}
+              >
+                <Wrench size={18} color={theme.accent} />
+              </Pressable>
               <TextInput
                 ref={inputRef}
                 accessibilityLabel="Chat message"
@@ -1840,7 +2199,7 @@ export default function MobileChatScreen() {
                   minHeight: 44,
                   paddingHorizontal: 14,
                   borderRadius: 16,
-                  backgroundColor: theme.panel,
+                  backgroundColor: theme.background,
                   color: theme.text,
                   borderWidth: 1,
                   borderColor: theme.controlBorder,

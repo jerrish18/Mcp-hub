@@ -214,9 +214,13 @@
           "type": "object",
           "description": "Optional Code Mode session state (activePlan, files, diffs, checkpoints, toolTrace, contextStats)"
         },
+        "historyPages": {
+          "type": "integer",
+          "description": "Count of archived message page subcollection documents (0..399)"
+        },
         "messages": {
           "type": "array",
-          "description": "Bounded message history (max 300 messages, attachments stripped of large base64 blobs)"
+          "description": "Latest message page (max 300 messages, attachments stripped of large base64 blobs)"
         },
         "clientCreatedAt": {
           "type": "number",
@@ -321,6 +325,43 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ConversationPageDoc": {
+      "title": "ConversationPageDoc",
+      "description": "Archived page of earlier chat messages stored under a conversation document.",
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "description": "Bounded page of up to 150 chat messages"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp synchronized with parent conversation"
+        }
+      },
+      "required": ["messages", "updatedAt"]
+    },
+    "DeletionEntry": {
+      "title": "DeletionEntry",
+      "description": "Tombstone marker recording deleted conversations or study notes for cross-device sync.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server deletion timestamp"
+        }
+      },
+      "required": ["ownerId", "deletedAt"]
     }
   },
   "firestore": {
@@ -338,7 +379,15 @@
     },
     "/users/{userId}/conversations/{convId}": {
       "schema": { "$ref": "#/entities/ConversationDoc" },
-      "description": "Owner-scoped saved chat conversations and message histories."
+      "description": "Owner-scoped saved chat conversations and latest message page."
+    },
+    "/users/{userId}/conversations/{convId}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/ConversationPageDoc" },
+      "description": "Archived message history pages for long conversations (0..399)."
+    },
+    "/users/{userId}/deletions/{entryId}": {
+      "schema": { "$ref": "#/entities/DeletionEntry" },
+      "description": "Deletion tombstone records (conversation_* or note_*) read during cross-device sync."
     },
     "/users/{userId}/studyNotes/{noteId}": {
       "schema": { "$ref": "#/entities/StudyNoteDoc" },

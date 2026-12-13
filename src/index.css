@@ -7,60 +7,60 @@
     --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    --m3-primary: #5E4EE0;
+    --m3-primary: #4338CA;
     --m3-on-primary: #FFFFFF;
-    --m3-primary-container: #EDE9FE;
-    --m3-on-primary-container: #36278E;
-    --hub-secondary: #B8547A;
+    --m3-primary-container: #E0E7FF;
+    --m3-on-primary-container: #1E1B4B;
+    --hub-secondary: #0E7490;
     --hub-on-secondary: #FFFFFF;
-    --hub-secondary-container: #FCEBF1;
-    --hub-on-secondary-container: #7B2547;
-    --m3-surface: #F6F4FA;
+    --hub-secondary-container: #CFFAFE;
+    --hub-on-secondary-container: #083344;
+    --m3-surface: #F4F6FA;
     --m3-surface-container: #FFFFFF;
-    --m3-surface-container-high: #EEEAF6;
-    --hub-surface-glass: rgba(255, 255, 255, 0.78);
-    --m3-outline: #DFDAE8;
-    --hub-ink: #1A1626;
-    --hub-muted: #5C5470;
-    --hub-control-border: #C4BDD4;
+    --m3-surface-container-high: #E9EDF5;
+    --hub-surface-glass: #FFFFFF;
+    --m3-outline: #CBD5E1;
+    --hub-ink: #0F172A;
+    --hub-muted: #475569;
+    --hub-control-border: #94A3B8;
     --hub-success: #166534;
     --hub-warning: #92400E;
     --hub-danger: #9F1239;
-    --hub-hero-gradient: radial-gradient(120% 110% at 92% 8%, rgba(229, 146, 173, 0.34) 0%, rgba(169, 158, 255, 0.24) 45%, rgba(255, 255, 255, 0.94) 100%), linear-gradient(135deg, #FBF8FE 0%, #F2ECFA 55%, #FAEEF4 100%);
-    --hub-ambient-glow: radial-gradient(60% 45% at 85% 0%, rgba(196, 100, 137, 0.10), transparent 70%), radial-gradient(50% 40% at 15% 15%, rgba(107, 92, 231, 0.10), transparent 70%);
-    --hub-button-gradient: linear-gradient(135deg, #5E4EE0 0%, #8E56BA 65%, #B8547A 100%);
+    --hub-hero-gradient: radial-gradient(110% 105% at 88% 10%, rgba(14, 116, 144, 0.12) 0%, rgba(67, 56, 202, 0.11) 46%, #FFFFFF 100%), linear-gradient(135deg, #F8FAFC 0%, #EEF2F8 100%);
+    --hub-ambient-glow: radial-gradient(58% 42% at 85% 0%, rgba(14, 116, 144, 0.06), transparent 72%), radial-gradient(48% 38% at 18% 10%, rgba(67, 56, 202, 0.06), transparent 70%);
+    --hub-button-gradient: linear-gradient(135deg, #4338CA 0%, #0E7490 100%);
     --hub-radius-control: 14px;
     --hub-radius-panel: 22px;
     --hub-radius-sheet: 26px;
     --hub-space: 1rem;
-    --hub-shadow: 0 14px 36px rgb(34 22 68 / 0.08), 0 2px 6px rgb(34 22 68 / 0.04);
+    --hub-shadow: 0 10px 28px rgb(15 23 42 / 0.08), 0 1px 4px rgb(15 23 42 / 0.05);
     --hub-motion: 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .dark {
-    --m3-primary: #B5ACFF;
-    --m3-on-primary: #1E174E;
-    --m3-primary-container: #2E2753;
-    --m3-on-primary-container: #EAE6FF;
-    --hub-secondary: #E694B0;
-    --hub-on-secondary: #3E1324;
-    --hub-secondary-container: #3F2335;
-    --hub-on-secondary-container: #FCE2EC;
-    --m3-surface: #121017;
-    --m3-surface-container: #1B1722;
-    --m3-surface-container-high: #252030;
-    --hub-surface-glass: rgba(30, 25, 39, 0.74);
-    --m3-outline: #383045;
-    --hub-ink: #F6F2FA;
-    --hub-muted: #B5AAC4;
-    --hub-control-border: #4D4260;
-    --hub-success: #86EFAC;
-    --hub-warning: #FCD34D;
-    --hub-danger: #FDA4AF;
-    --hub-hero-gradient: radial-gradient(110% 115% at 88% 15%, rgba(198, 106, 145, 0.56) 0%, rgba(97, 68, 128, 0.48) 42%, rgba(28, 23, 37, 0.96) 100%), linear-gradient(145deg, #271E33 0%, #1B1624 58%, #341F2E 100%);
-    --hub-ambient-glow: radial-gradient(65% 45% at 88% 4%, rgba(201, 104, 142, 0.16), transparent 72%), radial-gradient(50% 40% at 12% 10%, rgba(123, 111, 240, 0.14), transparent 70%);
-    --hub-button-gradient: linear-gradient(135deg, #6859E0 0%, #96528C 60%, #B8527B 100%);
-    --hub-shadow: 0 18px 42px rgb(0 0 0 / 0.36), inset 0 1px 0 rgb(255 255 255 / 0.05);
+    --m3-primary: #818CF8;
+    --m3-on-primary: #0B1024;
+    --m3-primary-container: #1E2544;
+    --m3-on-primary-container: #E0E7FF;
+    --hub-secondary: #22D3EE;
+    --hub-on-secondary: #062129;
+    --hub-secondary-container: #132C36;
+    --hub-on-secondary-container: #CFFAFE;
+    --m3-surface: #0D1015;
+    --m3-surface-container: #141821;
+    --m3-surface-container-high: #1C222E;
+    --hub-surface-glass: #141821;
+    --m3-outline: #2B3444;
+    --hub-ink: #F1F5F9;
+    --hub-muted: #94A3B8;
+    --hub-control-border: #3B4659;
+    --hub-success: #4ADE80;
+    --hub-warning: #FBBF24;
+    --hub-danger: #FB7185;
+    --hub-hero-gradient: radial-gradient(110% 105% at 86% 14%, rgba(34, 211, 238, 0.14) 0%, rgba(99, 102, 241, 0.18) 44%, #0D1015 100%), linear-gradient(145deg, #131823 0%, #0D1015 100%);
+    --hub-ambient-glow: radial-gradient(60% 42% at 84% 0%, rgba(34, 211, 238, 0.08), transparent 72%), radial-gradient(48% 38% at 16% 10%, rgba(99, 102, 241, 0.10), transparent 70%);
+    --hub-button-gradient: linear-gradient(135deg, #4F46E5 0%, #0891B2 100%);
+    --hub-shadow: 0 18px 40px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.04);
   }
 
   html {
@@ -133,11 +133,11 @@
   animation: hubShimmer 1.6s ease-in-out infinite;
 }
 
-/* Tactile Dusk-Orchid Primitives */
+/* Solid High-Contrast Workspace Cards */
 .hub-glass-card {
   border-radius: var(--hub-radius-panel);
-  border: 1px solid color-mix(in srgb, var(--m3-outline) 82%, transparent);
-  background: var(--hub-surface-glass);
+  border: 1px solid var(--m3-outline);
+  background: var(--m3-surface-container);
   box-shadow: var(--hub-shadow);
   transition: border-color var(--hub-motion), box-shadow var(--hub-motion), transform var(--hub-motion);
 }
@@ -202,14 +202,6 @@ button.hub-glass-card:hover,
 .hub-btn-primary:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-@supports (backdrop-filter: blur(16px)) {
-  @media (prefers-reduced-transparency: no-preference) {
-    html:not([data-reduce-transparency]) .hub-glass-card {
-      backdrop-filter: blur(18px);
-    }
-  }
 }
 
 html[data-reduce-transparency] .hub-glass-card {
@@ -683,18 +675,74 @@ button.workspace-card:hover {
 }
 
 .chat-composer {
-  border-radius: 24px;
-  background: var(--hub-surface-glass) !important;
-  border-color: color-mix(in srgb, var(--m3-outline) 85%, transparent) !important;
+  border-radius: 22px;
+  background: var(--m3-surface-container) !important;
+  border-color: var(--hub-control-border) !important;
   box-shadow: var(--hub-shadow);
 }
 
 .chat-composer:focus-within {
-  border-color: color-mix(in srgb, var(--m3-primary) 70%, var(--m3-outline)) !important;
+  border-color: var(--m3-primary) !important;
 }
 
 .chat-composer textarea:focus-visible {
   outline: none;
+}
+
+/* New Chat Architectural Grid, Single-Run Arc, and Angled Preview Card */
+.chat-hero-stage {
+  position: relative;
+  isolation: isolate;
+}
+
+.chat-hero-grid-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--m3-outline) 42%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--m3-outline) 42%, transparent) 1px, transparent 1px);
+  background-size: 36px 36px;
+  -webkit-mask-image: radial-gradient(ellipse 78% 72% at 50% 38%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.28) 65%, transparent 100%);
+  mask-image: radial-gradient(ellipse 78% 72% at 50% 38%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.28) 65%, transparent 100%);
+}
+
+@keyframes chatHeroArcDraw {
+  from {
+    stroke-dashoffset: 620;
+    opacity: 0.25;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.chat-arc-stroke {
+  stroke-dasharray: 620;
+  stroke-dashoffset: 0;
+  animation: chatHeroArcDraw 850ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
+}
+
+.chat-preview-angled {
+  position: relative;
+  background: var(--m3-surface-container);
+  border: 1px solid var(--m3-outline);
+  border-radius: 20px;
+  clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 0 100%);
+  box-shadow: var(--hub-shadow);
+}
+
+.chat-preview-angled::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 28px;
+  height: 28px;
+  pointer-events: none;
+  background: linear-gradient(135deg, transparent 48%, color-mix(in srgb, var(--hub-secondary) 55%, var(--m3-outline)) 50%, var(--m3-surface-container-high) 54%);
 }
 
 .chat-send {
@@ -903,15 +951,15 @@ html[data-reduce-transparency] :is(.workspace-sidebar, .workspace-topbar, .works
   .chat-thread { padding: 14px 12px 18px; }
   .chat-reply {
     padding: 14px 14px 12px;
-    border: 1px solid color-mix(in srgb, var(--m3-outline) 82%, transparent);
+    border: 1px solid var(--m3-outline);
     border-radius: var(--hub-radius-panel);
-    background: var(--hub-surface-glass);
+    background: var(--m3-surface-container);
   }
   .chat-reply-byline { min-height: 27px; }
   .chat-reply-content { overflow-wrap: anywhere; }
   .chat-reply-content :is(pre, table) { overflow-wrap: normal; }
   .chat-reply-content pre { max-width: 100%; }
-  .chat-reply-actions { padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--m3-outline) 65%, transparent); }
+  .chat-reply-actions { padding-top: 6px; border-top: 1px solid var(--m3-outline); }
   .chat-reply-actions > button { min-height: 40px; padding-inline: 10px; }
   .chat-composer { padding: 8px 10px; }
 }
@@ -937,9 +985,9 @@ html[data-reduce-transparency] :is(.workspace-sidebar, .workspace-topbar, .works
 .chat-history button[aria-label="Start new chat"] { padding-inline: 0.7rem; }
 
 .chat-reply {
-  border: 1px solid color-mix(in srgb, var(--m3-outline) 80%, transparent);
+  border: 1px solid var(--m3-outline);
   border-radius: var(--hub-radius-panel);
-  background: var(--hub-surface-glass);
+  background: var(--m3-surface-container);
   padding: clamp(0.9rem, 2vw, 1.3rem);
   box-shadow: var(--hub-shadow);
 }

@@ -24,7 +24,7 @@ function SourceBlock({ source, language, theme }: { source: string; language?: s
   const [open, setOpen] = useState(false);
   const isArtifact = language?.startsWith('artifact-') || language === 'app-project';
   return (
-    <View style={{ backgroundColor: theme.background, borderRadius: 10, padding: 10 }}>
+    <View style={{ backgroundColor: theme.codeBg, borderWidth: 1, borderColor: theme.border, borderRadius: 12, padding: 12 }}>
       {isArtifact && <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}>
         <Text style={{ color: theme.accent, fontWeight: '600', paddingVertical: 8 }}>{open ? 'Hide artifact source' : 'View artifact source'}</Text>
       </Pressable>}

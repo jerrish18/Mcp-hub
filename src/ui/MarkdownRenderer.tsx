@@ -98,51 +98,51 @@ const CALLOUT_META: Record<
   definition: {
     label: 'Definition',
     Icon: BookMarked,
-    bgClass: 'bg-blue-50/75 dark:bg-blue-950/30',
-    borderClass: 'border-blue-200 dark:border-blue-900/70',
-    iconClass: 'text-blue-600 dark:text-blue-400',
+    bgClass: 'bg-blue-50 dark:bg-[#121D33]',
+    borderClass: 'border-blue-300 dark:border-blue-800',
+    iconClass: 'text-blue-700 dark:text-blue-400',
   },
   formula: {
     label: 'Key Formula',
     Icon: Sigma,
-    bgClass: 'bg-indigo-50/75 dark:bg-indigo-950/30',
-    borderClass: 'border-indigo-200 dark:border-indigo-900/70',
-    iconClass: 'text-indigo-600 dark:text-indigo-400',
+    bgClass: 'bg-indigo-50 dark:bg-[#171C36]',
+    borderClass: 'border-indigo-300 dark:border-indigo-800',
+    iconClass: 'text-indigo-700 dark:text-indigo-400',
   },
   tip: {
     label: 'Study Tip',
     Icon: Lightbulb,
-    bgClass: 'bg-emerald-50/75 dark:bg-emerald-950/30',
-    borderClass: 'border-emerald-200 dark:border-emerald-900/70',
-    iconClass: 'text-emerald-600 dark:text-emerald-400',
+    bgClass: 'bg-emerald-50 dark:bg-[#102620]',
+    borderClass: 'border-emerald-300 dark:border-emerald-800',
+    iconClass: 'text-emerald-700 dark:text-emerald-400',
   },
   important: {
     label: 'Important',
     Icon: Sparkles,
-    bgClass: 'bg-violet-50/75 dark:bg-violet-950/30',
-    borderClass: 'border-violet-200 dark:border-violet-900/70',
-    iconClass: 'text-violet-600 dark:text-violet-400',
+    bgClass: 'bg-violet-50 dark:bg-[#1E1936]',
+    borderClass: 'border-violet-300 dark:border-violet-800',
+    iconClass: 'text-violet-700 dark:text-violet-400',
   },
   warning: {
     label: 'Common Trap',
     Icon: AlertTriangle,
-    bgClass: 'bg-amber-50/80 dark:bg-amber-950/30',
-    borderClass: 'border-amber-200 dark:border-amber-900/70',
-    iconClass: 'text-amber-600 dark:text-amber-400',
+    bgClass: 'bg-amber-50 dark:bg-[#291F10]',
+    borderClass: 'border-amber-300 dark:border-amber-800',
+    iconClass: 'text-amber-700 dark:text-amber-400',
   },
   hint: {
     label: 'Hint',
     Icon: HelpCircle,
-    bgClass: 'bg-slate-100/80 dark:bg-slate-900/70',
-    borderClass: 'border-slate-200 dark:border-slate-800',
-    iconClass: 'text-slate-600 dark:text-slate-300',
+    bgClass: 'bg-slate-100 dark:bg-[#181E29]',
+    borderClass: 'border-slate-300 dark:border-slate-700',
+    iconClass: 'text-slate-700 dark:text-slate-300',
   },
   note: {
     label: 'Note',
     Icon: Sparkles,
-    bgClass: 'bg-slate-100/80 dark:bg-slate-900/70',
-    borderClass: 'border-slate-200 dark:border-slate-800',
-    iconClass: 'text-blue-600 dark:text-blue-400',
+    bgClass: 'bg-slate-100 dark:bg-[#181E29]',
+    borderClass: 'border-slate-300 dark:border-slate-700',
+    iconClass: 'text-blue-700 dark:text-blue-400',
   },
 };
 
@@ -765,8 +765,8 @@ function CodeBlock({
 
 
   return (
-    <div className="my-3 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-950 text-slate-100">
-      <div className="flex items-center justify-between px-3.5 py-2 border-b border-slate-800 bg-slate-900/90 text-xs text-slate-400 gap-2">
+    <div className="my-3 overflow-hidden rounded-2xl border border-slate-300 dark:border-[#2B3444] bg-[#0B0E14] text-slate-100">
+      <div className="flex items-center justify-between px-3.5 py-2 border-b border-[#252D3D] bg-[#121722] text-xs text-slate-300 gap-2">
         <span className="font-mono lowercase">{language || 'text'}</span>
         <div className="flex items-center gap-1">
           {parsedDataset && onOpenInCanvas && (
@@ -985,8 +985,11 @@ function renderBlock(
       return (
         <div
           key={key}
-          style={{ borderColor: 'var(--m3-outline)' }}
-          className="my-3 overflow-x-auto rounded-2xl border bg-white/70 dark:bg-slate-950/50"
+          style={{
+            backgroundColor: 'var(--m3-surface-container)',
+            borderColor: 'var(--m3-outline)',
+          }}
+          className="my-3 overflow-x-auto rounded-2xl border"
         >
           <table className="w-full text-left border-collapse text-[13px] sm:text-[13.5px]">
             <thead>

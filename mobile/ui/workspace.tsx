@@ -20,7 +20,7 @@ const AppearanceContext = createContext<{
 } | null>(null);
 
 export function WorkspaceAppearance({ children }: { children: ReactNode }) {
-  const [mode, setMode] = useState<ThemeMode>('system');
+  const [mode, setMode] = useState<ThemeMode>('dark');
   const [oled, setOled] = useState(false);
   const [reduceTransparency, setReduced] = useState(false);
   const [systemReduceTransparency, setSystemReduced] = useState(false);
@@ -90,24 +90,26 @@ export function useWorkspaceTheme(oledDark?: boolean) {
   const dark = appearance.mode === 'system' ? systemDark : appearance.mode === 'dark';
   const tokens = dark ? PIXEL_PALETTES.pixel_blue.dark : PIXEL_PALETTES.pixel_blue.light;
   const oled = dark && (oledDark ?? appearance.oled);
-  const panel = oled ? '#111317' : tokens.surfaceContainer;
+  const panel = oled ? '#0E1117' : tokens.surfaceContainer;
   return {
     dark,
     background: oled ? '#000000' : tokens.surface,
     panel,
-    chrome: appearance.reduceTransparency || appearance.systemReduceTransparency ? panel : `${panel}ed`,
-    mutedPanel: oled ? '#1b1e24' : tokens.surfaceContainerHigh,
+    chrome: panel,
+    mutedPanel: oled ? '#181C24' : tokens.surfaceContainerHigh,
+    codeBg: oled ? '#05070B' : dark ? '#0B0E14' : '#F8FAFC',
     border: tokens.outline,
-    controlBorder: dark ? '#8087a6' : '#858ba4',
-    text: dark ? '#f0f0fc' : '#191d33',
-    muted: dark ? '#b1b7d0' : '#525970',
+    controlBorder: dark ? '#3B475C' : '#94A3B8',
+    text: dark ? '#F1F5F9' : '#0F172A',
+    muted: dark ? '#94A3B8' : '#475569',
     accent: tokens.primary,
+    secondaryAccent: tokens.secondary,
     onAccent: tokens.onPrimary,
     accentSurface: tokens.primaryContainer,
     onAccentSurface: tokens.onPrimaryContainer,
-    success: dark ? '#89e4b4' : '#126441',
-    warning: dark ? '#ffc288' : '#854510',
-    danger: dark ? '#ffaabc' : '#a71e3b',
+    success: dark ? '#34D399' : '#047857',
+    warning: dark ? '#FBBF24' : '#B45309',
+    danger: dark ? '#FB7185' : '#BE123C',
     reduceMotion: appearance.reduceMotion,
   };
 }

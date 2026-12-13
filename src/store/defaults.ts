@@ -213,7 +213,7 @@ export const DEFAULT_SERVERS: McpServerConfig[] = [
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  theme: 'system',
+  theme: 'dark',
   accentTheme: 'pixel_blue',
   oledDark: false,
   a2uiEnabled: true,
