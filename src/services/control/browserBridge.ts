@@ -191,8 +191,8 @@ export async function executeStoreControlAction(
 
     case 'navigate_tab': {
       const tab = String(params.tab ?? '') as HubTabId;
-      if (!['dashboard', 'chat', 'servers', 'agents', 'settings'].includes(tab)) {
-        throw new Error(`Invalid tab "${tab}". Expected dashboard, chat, servers, agents, or settings.`);
+      if (!['chat', 'connections', 'agents', 'settings'].includes(tab)) {
+        throw new Error(`Invalid tab "${tab}". Expected chat, connections, agents, or settings.`);
       }
       store.setActiveTab(tab);
       return { activeTab: tab };
@@ -302,6 +302,13 @@ export async function executeStoreControlAction(
       if (!srv.enabled) throw new Error(`Server "${srv.name}" is disabled.`);
       if (srv.disabledTools.includes(toolName)) {
         throw new Error(`Tool "${toolName}" is disabled on "${srv.name}".`);
+      }
+      const github = srv.presetId === 'github' || srv.url === 'virtual://github-api' || toolName.startsWith('github_');
+      if (github && !srv.tools.find(tool=>tool.name===toolName)?.annotations?.readOnlyHint) {
+        if (store.isRunning || store.pendingApproval) throw new Error('Finish the current run before requesting a write.');
+        store.setActiveTab('chat');
+        const result = await store.retryToolCall({serverId:srv.id,toolName,args});
+        return {serverId:srv.id,toolName,isError:!result.ok,text:result.result ?? result.error};
       }
       const secrets = await loadServerSecrets(srv.id);
       const result = await callMcpTool({

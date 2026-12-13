@@ -88,14 +88,14 @@ export function resolveCodingRoleModel(
       normalizeModelId(model.id) !== 'cloud-auto' &&
       supportsCodingRole(model, mode === 'single' ? 'coder' : role)
   );
-  const automatic = usable.filter(isAutomaticCodingModel);
+  const automatic = usable.filter(m=>m.provider !== 'demo' && isAutomaticCodingModel(m));
   const defaults = selectDefaultRoleModels(automatic);
   const assignment = codingRoleAssignment(role, orchestration, activeModelId);
   const defaultId = mode === 'single' ? defaults.architect : defaults[role];
   const matched =
     (assignment ? usable.find((model) => normalizeModelId(model.id) === assignment) : undefined) ??
     automatic.find((model) => model.id === defaultId) ??
-    getModelById('demo-sandbox', availableModels);
+    getModelById(activeModelId === 'demo-sandbox' ? activeModelId : 'cloud-auto', availableModels);
 
   const fallbackChain =
     mode === 'single'
@@ -540,6 +540,7 @@ export interface RunCodingPlanParams {
   preferredRoutes?: Record<string, CloudProvider>;
   allowLocalTools: boolean;
   servers: McpServerConfig[];
+  retry?: boolean;
   confirmBeforeWrite: boolean;
   alwaysAllowedTools: string[];
   alwaysAllowedRules?: AlwaysAllowRule[];
@@ -925,6 +926,7 @@ export async function runCodingPlanPhase(params: RunCodingPlanParams): Promise<{
     ];
 
     const loopRes = await runAgentLoop({
+      retry: params.retry,
       agent,
       modelId: architectTarget.model.id,
       effort,
@@ -1033,6 +1035,7 @@ export async function reviseCodingPlanPhase(params: {
   preferredRoutes?: Record<string, CloudProvider>;
   allowLocalTools: boolean;
   servers: McpServerConfig[];
+  retry?: boolean;
   confirmBeforeWrite: boolean;
   alwaysAllowedTools: string[];
   alwaysAllowedRules?: AlwaysAllowRule[];
@@ -1125,6 +1128,7 @@ export async function reviseCodingPlanPhase(params: {
       `User Feedback:\n${trimmedFeedback}`;
 
     const loopRes = await runAgentLoop({
+      retry: params.retry,
       agent,
       modelId: architectTarget.model.id,
       effort,
@@ -1255,6 +1259,7 @@ export async function runCodingExecutionPhase(params: {
   resumeMode?: 'fresh' | 'resume' | 'retry_failed';
   allowLocalTools: boolean;
   servers: McpServerConfig[];
+  retry?: boolean;
   confirmBeforeWrite: boolean;
   alwaysAllowedTools: string[];
   alwaysAllowedRules?: AlwaysAllowRule[];
@@ -1527,6 +1532,7 @@ export async function runCodingExecutionPhase(params: {
     let taskWroteViaTool = false;
     try {
       const res = await runAgentLoop({
+          retry: params.retry || (params.resumeMode != null && params.resumeMode !== 'fresh'),
         agent,
         modelId: coderTarget.model.id,
         effort,
@@ -1820,6 +1826,7 @@ export async function runCodingExecutionPhase(params: {
 
       try {
         const healRes = await runAgentLoop({
+          retry: params.retry || (params.resumeMode != null && params.resumeMode !== 'fresh'),
           agent,
           modelId: reviewerTarget.model.id,
           effort,
@@ -1955,6 +1962,7 @@ export async function runCodingExecutionPhase(params: {
           `Use \`read_file\` if you need to check exact code details. If everything satisfies requirements cleanly, start your response with \`APPROVE:\` followed by a 1-2 sentence audit summary. If a bug exists, fix it with \`patch_file\`/\`write_file\` and run \`verify_code\`.`;
 
         const reviewRes = await runAgentLoop({
+          retry: params.retry || (params.resumeMode != null && params.resumeMode !== 'fresh'),
           agent,
           modelId: reviewerTarget.model.id,
           effort: 'low',

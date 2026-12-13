@@ -21,7 +21,7 @@ import type { CloudProvider, ProviderKeys, ProviderValidationResult } from '../.
 import { M3_EMPHASIZED_EASE } from '../../utils/motion';
 
 interface OnboardingModalProps {
-  onComplete: (navigateTab?: 'dashboard' | 'chat' | 'servers') => void;
+  onComplete: (navigateTab?: 'chat' | 'connections') => void;
 }
 
 type StarterPath = 'chat' | 'coding' | 'mcp';
@@ -129,7 +129,7 @@ export function OnboardingModal({ onComplete }: OnboardingModalProps) {
   const handleFinish = () => {
     updateSettings({ onboardingCompleted: true });
     applyStarterPath();
-    onComplete(starterPath === 'mcp' ? 'servers' : 'chat');
+    onComplete(starterPath === 'mcp' ? 'connections' : 'chat');
   };
 
   return (
@@ -356,7 +356,7 @@ export function OnboardingModal({ onComplete }: OnboardingModalProps) {
                   <span>MCP Tools &amp; Safety Approvals</span>
                 </div>
                 <p className="text-xs text-[var(--hub-muted)] leading-relaxed">
-                  <strong>Workspace Sandbox</strong> is pre-connected so you can try tools right away. Add remote HTTPS servers anytime in Servers.
+                  <strong>Workspace Sandbox</strong> is pre-connected so you can try tools right away. Add remote HTTPS servers in Settings → Connections.
                 </p>
               </div>
 
@@ -398,7 +398,7 @@ export function OnboardingModal({ onComplete }: OnboardingModalProps) {
                   type="button"
                   onClick={() => {
                     updateSettings({ onboardingCompleted: true });
-                    onComplete('servers');
+                    onComplete('connections');
                   }}
                   className="workspace-secondary flex-1 justify-center"
                 >

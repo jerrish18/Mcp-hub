@@ -26,7 +26,7 @@ export const CONTROL_ACTIONS: ControlActionDefinition[] = [
   {
     name: 'navigate_tab',
     title: 'Navigate App Tab',
-    description: 'Switch the active screen in MCP Hub (dashboard, chat, servers, agents, or settings).',
+    description: 'Switch the active screen in MCP Hub (chat, connections, agents, or settings).',
     tier: 'chat_and_tools',
     readOnlyHint: false,
     inputSchema: {
@@ -34,7 +34,7 @@ export const CONTROL_ACTIONS: ControlActionDefinition[] = [
       properties: {
         tab: {
           type: 'string',
-          enum: ['dashboard', 'chat', 'servers', 'agents', 'settings'],
+          enum: ['chat', 'connections', 'agents', 'settings'],
           description: 'Destination screen tab ID',
         },
       },

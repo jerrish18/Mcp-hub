@@ -1,14 +1,14 @@
 import { useEffect, useRef } from 'react';
 import { Animated, Easing, Pressable, Text, View } from 'react-native';
 import Svg, { Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
-import { Briefcase, Cpu, MessageCircle, SlidersHorizontal, Sparkles, Terminal } from 'lucide-react-native';
+import { Briefcase, Cpu, MessageCircle, Sparkles, Terminal } from 'lucide-react-native';
 import type { ChatMode } from '@core/types';
 import {
   getSelectedNewChatShortcut,
   NEW_CHAT_SHORTCUTS,
   type NewChatShortcutId,
 } from '@core/utils/chatUiHelpers';
-import { useWorkspaceTheme } from './workspace';
+import { useWorkspaceAppearance, useWorkspaceTheme } from './workspace';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -18,10 +18,10 @@ interface NewChatHeroMobileProps {
   modelLabel: string;
   modelProvider: string;
   activeToolsCount: number;
-  connectedServerCount: number;
+
   onSelectShortcut: (id: NewChatShortcutId) => void;
   onOpenModelPicker: () => void;
-  onOpenToolsSheet: () => void;
+
 }
 
 const ICONS: Record<NewChatShortcutId, typeof MessageCircle> = {
@@ -38,12 +38,13 @@ export function NewChatHeroMobile({
   modelLabel,
   modelProvider,
   activeToolsCount,
-  connectedServerCount,
+
   onSelectShortcut,
   onOpenModelPicker,
-  onOpenToolsSheet,
+
 }: NewChatHeroMobileProps) {
   const theme = useWorkspaceTheme();
+  const {reduceTransparency,systemReduceTransparency} = useWorkspaceAppearance();
   const selectedShortcut = getSelectedNewChatShortcut(chatMode);
   const dashOffset = useRef(new Animated.Value(theme.reduceMotion ? 0 : ARC_LEN)).current;
   const lastPlayedKey = useRef<string>('');
@@ -87,7 +88,7 @@ export function NewChatHeroMobile({
           right: 0,
           bottom: 0,
           left: 0,
-          opacity: theme.dark ? 0.32 : 0.45,
+          opacity: reduceTransparency || systemReduceTransparency ? 0 : theme.dark ? 0.22 : 0.3,
         }}
       >
         <Svg width="100%" height="100%" viewBox="0 0 360 360" preserveAspectRatio="xMidYMid slice">
@@ -192,27 +193,6 @@ export function NewChatHeroMobile({
           );
         })}
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open MCP tools sheet"
-          onPress={onOpenToolsSheet}
-          style={{
-            minHeight: 44,
-            paddingHorizontal: 13,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: theme.border,
-            backgroundColor: theme.panel,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 6,
-          }}
-        >
-          <SlidersHorizontal size={15} color={theme.muted} />
-          <Text style={{ color: theme.muted, fontSize: 12, fontWeight: '700' }}>
-            MCP ({connectedServerCount})
-          </Text>
-        </Pressable>
       </View>
 
       {/* Active Route & Mode Summary */}

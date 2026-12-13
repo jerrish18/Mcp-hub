@@ -499,7 +499,7 @@ export function WriteApprovalBanner({ approval, onDecision }: WriteApprovalBanne
             <span>{isDirty ? 'Approve Edited' : 'Approve & Run'}</span>
           </button>
 
-          {!isDestructive && !hasInjectionWarning && (
+          {!isDestructive && !hasInjectionWarning && !approval.toolName.startsWith('github_') && !approval.toolCallId.startsWith('retry_') && (
             <div className="inline-flex items-center gap-1.5 flex-wrap">
               <select
                 aria-label="Always allow duration"

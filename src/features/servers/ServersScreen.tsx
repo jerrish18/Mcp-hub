@@ -436,7 +436,7 @@ export function ServersScreen() {
       <div className="workspace-content servers-content">
         <div className="workspace-page-heading">
           <div>
-            <h1>MCP Servers</h1>
+            <h1>Connections</h1>
             <p className="text-sm">
               Connect and manage remote MCP tools ·{' '}
               {servers.filter((server) => server.status === 'connected').length} connected

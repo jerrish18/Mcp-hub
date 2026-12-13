@@ -35,6 +35,9 @@ export default function MobileServersScreen() {
   const [servers, setServers] = useState<McpServerConfig[]>([]);
   const [expandedToolsFor, setExpandedToolsFor] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
+  const [githubToken, setGithubToken] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const github = servers.find(s => s.id === 'srv_github' && s.url === 'virtual://github-api');
   const [newName, setNewName] = useState('');
   const [newUrl, setNewUrl] = useState('');
   const [newBearer, setNewBearer] = useState('');
@@ -64,10 +67,16 @@ export default function MobileServersScreen() {
     await saveMobilePrefs({ servers: next });
   };
 
-  const handleTest = async (srv: McpServerConfig) => {
+  const handleTest = async (srv: McpServerConfig, token?: string) => {
     try {
-      const secrets = await loadServerSecrets(srv.id);
+      if (token && srv !== github) return;
+      setConnecting(true);
+      const secrets = token ? {bearerToken:token} : await loadServerSecrets(srv.id);
       const res = await connectAndInspectServer({ server: srv, secrets });
+      if (token) {
+        await saveServerSecrets(srv.id, secrets);
+        setGithubToken('');
+      }
       const now = Date.now();
       const next = servers.map((s) =>
         s.id === srv.id
@@ -90,12 +99,18 @@ export default function MobileServersScreen() {
       setExpandedToolsFor(srv.id);
       setStatusMsg(`Connected to ${srv.name}: ${res.tools.length} tools (${res.latencyMs}ms)`);
     } catch (err) {
+      if (token) {
+        setStatusMsg('Could not connect GitHub. Check your token and network connection.');
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Connection failed';
       const next = servers.map((s) =>
         s.id === srv.id ? { ...s, status: 'error' as const, lastError: msg } : s
       );
       await persistServers(next);
       setStatusMsg(`${msg} Check HTTPS URL and token/OAuth credentials.`);
+    } finally {
+      setConnecting(false);
     }
   };
 
@@ -179,11 +194,23 @@ export default function MobileServersScreen() {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView contentContainerStyle={workspaceLayout.page} keyboardShouldPersistTaps="handled">
-        <WorkspaceHeading title="Servers" subtitle="Connect MCP servers and choose which tools your workspace can use." />
+        <WorkspaceHeading title="Connections" subtitle="Connect MCP servers and choose which tools your workspace can use." />
         {statusMsg ? (
           <Text accessibilityLiveRegion="polite" style={{ color: theme.accent, fontSize: 13 }}>{statusMsg}</Text>
         ) : null}
 
+        {github && <WorkspaceCard>
+          <Text style={{color:theme.text,fontWeight:'600'}}>GitHub pull requests</Text>
+          <Text style={{color:theme.muted}}>Use a token with read access to pull requests. Check results are optional.</Text>
+          <TextInput secureTextEntry autoCapitalize="none" autoCorrect={false}
+            accessibilityLabel="GitHub token" value={githubToken} onChangeText={setGithubToken}
+            placeholder="Personal access token" placeholderTextColor={theme.muted}
+            style={{color:theme.text,padding:12,borderWidth:1,borderRadius:12,borderColor:theme.border}} />
+          <Pressable accessibilityRole="button" disabled={!githubToken.trim() || connecting}
+            onPress={()=>void handleTest(github, githubToken.trim())}>
+            <Text style={{color:theme.accent,paddingVertical:12}}>{connecting ? 'Checking…' : 'Verify and connect GitHub'}</Text>
+          </Pressable>
+        </WorkspaceCard>}
         <WorkspaceCard>
           <Text style={{ fontSize: 14, fontWeight: '600', color: theme.text }}>
             Starter Templates

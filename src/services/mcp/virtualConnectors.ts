@@ -1,3 +1,4 @@
+import { prTools, readPull } from './pullRequests';
 import { canvasFilePathError } from '../../utils/canvasArtifacts';
 import type { McpTool, ServerSecretPayload } from '../../types';
 import { redactSecrets } from '../../utils/redact';
@@ -57,6 +58,7 @@ export const YOUTUBE_TOOLS: McpTool[] = [
 ];
 
 export const GITHUB_TOOLS: McpTool[] = [
+  ...prTools,
   {
     name: 'github_list_repos',
     description: 'List repositories owned by or accessible to the authenticated GitHub account.',
@@ -658,8 +660,13 @@ export async function handleGithubVirtualMcp(params: {
         { headers: authHeaders }
       );
       if (lookupRes.ok) {
-        const existing = (await lookupRes.json()) as { sha?: string };
+        const existing = (await lookupRes.json()) as { sha?: string; content?: string; encoding?: string };
+        if (existing.encoding === 'base64' && existing.content?.replace(/\s/g, '') === utf8ToBase64(content)) {
+          return okText(id, 'Already applied. No commit created.');
+        }
         existingSha = existing.sha;
+      } else if (lookupRes.status !== 404) {
+        return errText(id, 'Unable to verify current file. No changes made.');
       }
 
       const putRes = await fetchFn(
@@ -894,6 +901,10 @@ export async function handleGithubVirtualMcp(params: {
       }
       const newTree = (await treeRes.json()) as { sha: string };
 
+      if (!createRef && baseTreeSha && newTree.sha === baseTreeSha) {
+        return okText(id, JSON.stringify({ alreadyApplied:true, branch, commitSha:headSha }));
+      }
+
       const newCommitRes = await fetchFn(`https://api.github.com/repos/${owner}/${repo}/git/commits`, {
         method: 'POST',
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
@@ -939,6 +950,13 @@ export async function handleGithubVirtualMcp(params: {
       );
     }
 
+    if (prTools.some(tool => tool.name === name)) {
+      try {
+        return okText(id, JSON.stringify(await readPull(name, args, fetchFn, token)));
+      } catch (error) {
+        return errText(id, error instanceof Error && /^(GitHub API [0-9]+\.|Expected a repository)/.test(error.message) ? error.message : 'Could not load the pull request.');
+      }
+    }
     if (name === 'github_list_issues') {
       const owner = encodeURIComponent(String(args.owner ?? '').trim());
       const repo = encodeURIComponent(String(args.repo ?? '').trim());

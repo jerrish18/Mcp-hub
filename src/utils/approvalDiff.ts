@@ -25,7 +25,7 @@ export function githubApprovalReads(approval: PendingApproval, args: Args): Args
 
 const DISPLAY_LIMIT = 12000;
 
-export function approvalChanges(original: Args, draft: Args, previous: Record<string, string> = {}) {
+export function approvalChanges(original: Args, draft: Args, previous: Record<string, string> = {}, tool = "") {
   const makeChange = (name: string, after: string, before?: string) => {
     const next = after.slice(0, DISPLAY_LIMIT);
     return {
@@ -34,6 +34,10 @@ export function approvalChanges(original: Args, draft: Args, previous: Record<st
       parts: before !== undefined ? diffLines(before.slice(0, DISPLAY_LIMIT), next, { timeout: 100 }) : undefined,
     };
   };
+  const repo = draft.owner + "/" + draft.repo;
+  if (tool === "github_create_branch") return [makeChange("Create branch", repo + " · " + (draft.fromBranch || "default branch") + " → " + draft.branch)];
+  if (tool === "github_create_issue") return [makeChange("Open issue in " + repo, [draft.title, draft.body].filter(Boolean).join("\n\n"))];
+  if (tool === "github_create_repo") return [makeChange("Create " + (draft.private ? "private" : "public") + " repository", [draft.name, draft.description, draft.autoInit === false ? "Empty repository" : "Initialize README"].filter(Boolean).join("\n"))];
   const proposedFiles = approvalFiles(draft);
   if (proposedFiles.length) {
     return proposedFiles.map(({ path, content }) =>

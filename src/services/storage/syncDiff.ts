@@ -1,3 +1,4 @@
+import { projectMemory } from '../../utils/projectMemory';
 import type {
   AgentProfile,
   AppSettings,
@@ -355,7 +356,7 @@ export function sanitizeConversationForSync(conv: Conversation): Conversation {
     id: sanitizeDocId(conv.id, 'conv'),
     title: (conv.title || 'New Chat').trim().slice(0, 200) || 'New Chat',
     agentId: (conv.agentId || '').trim().slice(0, 128) || 'agent_general',
-    modelId: (conv.modelId || '').trim().slice(0, 160) || 'demo-sandbox',
+    modelId: (conv.modelId || '').trim().slice(0, 160) || 'cloud-auto',
     effort,
     chatMode,
     knowledgeSource,
@@ -417,6 +418,7 @@ export function sanitizeProjectsForSync(projects: ProjectProfile[] = []): Projec
     .slice(0, 50)
     .map((p) =>
       stripUndefined({
+        ...projectMemory(p),
         id: sanitizeDocId(p.id, 'proj'),
         name: p.name.trim().slice(0, 80) || 'Untitled Project',
         description: String(p.description ?? '').slice(0, 300),

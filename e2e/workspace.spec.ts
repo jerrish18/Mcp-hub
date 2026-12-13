@@ -13,8 +13,10 @@ for (const width of [390, 1366]) {
     await page.reload();
     await nav.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await page.getByRole('button',{name:'Connections',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Connections'})).toBeVisible();
     await nav.getByRole('button', { name: 'Chat', exact: true }).click();
-    await page.getByRole("button", { name: /Direct General/ }).click();
+    await expect(page.getByRole('button',{name:'Review a PR'})).toBeVisible();
     await expect(page.locator('textarea').first()).toBeVisible();
     expect(errors).toEqual([]);
   });

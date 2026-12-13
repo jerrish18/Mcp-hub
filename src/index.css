@@ -1098,3 +1098,8 @@ dialog.hub-full-workspace {
   flex-direction: column;
   background: var(--m3-surface);
 }
+
+html[data-reduce-transparency] .chat-hero-grid-bg { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-arc-stroke { animation: none; }
+}

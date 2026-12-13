@@ -1,7 +1,7 @@
 import { Text, useWindowDimensions } from 'react-native';
 import { Tabs } from 'expo-router';
 import { useWorkspaceTheme } from '../../ui/workspace';
-import { Bot, MessageSquare, Server, Settings } from 'lucide-react-native';
+import { Bot, MessageSquare, Settings } from 'lucide-react-native';
 
 export default function TabLayout() {
   const theme = useWorkspaceTheme();
@@ -32,17 +32,11 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Workspace',
+          title: 'Chat',
           tabBarIcon: ({ color, size }) => <MessageSquare color={color} size={size} />,
         }}
       />
-      <Tabs.Screen
-        name="servers"
-        options={{
-          title: 'Servers',
-          tabBarIcon: ({ color, size }) => <Server color={color} size={size} />,
-        }}
-      />
+      <Tabs.Screen name="servers" options={{href:null}} />
       <Tabs.Screen
         name="agents"
         options={{

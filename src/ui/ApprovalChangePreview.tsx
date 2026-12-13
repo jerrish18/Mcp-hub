@@ -28,7 +28,7 @@ export function ApprovalChangePreview({ approval, args, loadBefore }: {
   return (
     <section aria-label="Proposed changes" className="max-h-[40vh] space-y-2 overflow-auto">
       {loading && <p role="status" className="text-xs">Fetching current files…</p>}
-      {approvalChanges(approval.arguments, args, before).map((change, index) => (
+      {approvalChanges(approval.arguments, args, before, approval.toolName).map((change, index) => (
         <details key={index} className="rounded-xl border border-slate-300 dark:border-slate-700" open={index === 0}>
           <summary className="min-h-[44px] cursor-pointer p-3 text-xs font-semibold">{change.name}</summary>
           {change.hasBefore && change.parts ? (

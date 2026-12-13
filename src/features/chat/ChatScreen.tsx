@@ -1,3 +1,5 @@
+import { PullRequestDiffPanel } from './PullRequestDiffPanel';
+import { connectPrompt } from '../../services/mcp/review';
 import { useHubFields } from '../../store/useHubFields';
 import { useFocusTimer, formatPomodoroTime } from './useFocusTimer';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -56,7 +58,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { getModelById, getShortModelName, PROVIDER_INFO } from '../../config/models';
+import { getModelById, getShortModelName } from '../../config/models';
 import { buildAgentToolCatalog } from '../../services/llm/agentLoop';
 import { resolveCodingRoleModel } from '../../services/llm/codingOrchestrator';
 import { getAvailableModels, getOrchestratorModels } from '../../services/llm/provider';
@@ -68,7 +70,7 @@ import {
   DEFAULT_STUDY_INSTRUCTIONS,
   STUDY_INSTRUCTION_PRESETS,
 } from '../../store/defaults';
-import { type CompareResultItem, useHubStore } from '../../store/useHubStore';
+import { type CompareResultItem } from '../../store/useHubStore';
 import type {
   A2uiMode,
   ChatAttachment,
@@ -96,7 +98,7 @@ import { formatFileSize, processUploadedFiles } from '../../utils/attachments';
 import {
   CHAT_MODES_META,
   CHAT_MODE_ORDER,
-  shouldShowChatModePicker,
+
 } from '../../utils/chatUiHelpers';
 import { parseDelimitedDataset } from '../../utils/dataAnalysis';
 import { downloadDocumentSpec, markdownToDocSpec, type DocFormat } from '../../utils/docExport';
@@ -120,7 +122,7 @@ import {
 } from '../../utils/studyTools';
 import { QuickConnectSheet } from '../servers/QuickConnectSheet';
 import { AgentSwitcherSheet } from './AgentSwitcherSheet';
-import { ChatModePicker } from './ChatModePicker';
+import { NewChatHero } from './NewChatHero';
 import { CodeOrchestrationBar } from './CodeOrchestrationBar';
 import { CodeWorkspaceDrawer } from './CodeWorkspaceDrawer';
 import { CodingPlanCard } from './CodingPlanCard';
@@ -278,7 +280,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const [isDragging, setIsDragging] = useState(false);
 
   // Pre-chat 4-mode picker & header dropdown state
-  const [pickedConversationIds, setPickedConversationIds] = useState<Record<string, boolean>>({});
   const [modeDropdownOpen, setModeDropdownOpen] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
 
@@ -303,6 +304,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const [vaultOpen, setVaultOpen] = useState(false);
 
   // Pro Canvas & Document Export state
+  const [reviewId, setReviewId] = useState('');
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [codeWorkspaceOpen, setCodeWorkspaceOpen] = useState(false);
   const wideWorkspace = useMediaQuery('(min-width: 1200px)');
@@ -391,6 +393,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const inspectedTrace =
     activeConv?.messages.find((message) => message.id === traceSheetState?.messageId)?.runTrace ??
     traceSheetState?.trace;
+  const reviewMessage = activeConv?.messages.find(m=>m.id===reviewId);
+  useEffect(()=>{ if (!canvasOpen) setReviewId(''); },[canvasOpen]);
   const dockTrace = Boolean(traceSheetState && wideWorkspace && !canvasOpen && !codeWorkspaceOpen);
   const activeAgent = agents.find((a) => a.id === activeConv?.agentId) ?? agents[0];
   const activeProject = activeConv?.projectId
@@ -425,14 +429,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const activeKnowledgeSource: KnowledgeSourceMode = activeConv?.knowledgeSource ?? 'auto';
   const activeStudyInstructions = activeConv?.studyInstructions ?? DEFAULT_STUDY_INSTRUCTIONS;
   const resolvedA2uiMode: A2uiMode = resolveA2uiMode(settings);
-
-  const showModePicker = shouldShowChatModePicker({
-    messageCount: activeConv?.messages.length ?? 0,
-    pickedConversationIds,
-    activeConversationId: activeConv?.id ?? null,
-    compareResultsCount: compareResults.length,
-    hasPendingPlanDraft: Boolean(pendingPlanDraft),
-  });
 
   const cycleA2uiMode = () => {
     const nextMode: A2uiMode =
@@ -648,23 +644,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
 
   const handleStartFreshChat = () => {
     startNewConversation(activeAgent.id, activeModel.id);
-    const nextConvId = useHubStore.getState().activeConversationId;
-    if (nextConvId) {
-      setPickedConversationIds((prev) => {
-        if (!prev[nextConvId]) return prev;
-        const copy = { ...prev };
-        delete copy[nextConvId];
-        return copy;
-      });
-    }
-  };
-
-  const handleChooseInitialMode = (mode: ChatMode) => {
-    triggerHaptic(settings.hapticsEnabled, 'light');
-    setChatMode(mode);
-    const key = activeConv?.id ?? '__new__';
-    setPickedConversationIds((prev) => ({ ...prev, [key]: true }));
-    window.setTimeout(() => composerRef.current?.focus(), 80);
+    if (activeProject) setConversationProject(activeProject.id);
   };
 
   const handleFilesSelected = async (files: FileList | File[]) => {
@@ -1131,12 +1111,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
               <History className="w-4 h-4" />
             </button>
 
-            {showModePicker ? (
-              <span className="font-display text-sm font-semibold text-[var(--hub-ink)] truncate px-1">
-                New Conversation
-              </span>
-            ) : (
-              /* Active Mode Chip with Dropdown Switcher */
               <div ref={modeDropdownRef} className="relative shrink-0">
                 <button
                   type="button"
@@ -1227,7 +1201,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                   )}
                 </AnimatePresence>
               </div>
-            )}
 
             {/* Model Switcher Pill */}
             <button
@@ -1257,7 +1230,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {!showModePicker && activeChatMode === 'study' && focusRunning && (
+            {activeChatMode === 'study' && focusRunning && (
               <button
                 type="button"
                 onClick={() => setFocusRunning(false)}
@@ -1273,7 +1246,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
               </button>
             )}
 
-            {!showModePicker &&
+            {
               (activeChatMode === 'professional' ||
                 activeChatMode === 'coding' ||
                 Boolean(canvasArtifact)) && (
@@ -1350,8 +1323,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                     </span>
                   </button>
 
-                  {!showModePicker && (
-                    <>
+                  <>
                       <button
                         type="button"
                         role="menuitem"
@@ -1514,8 +1486,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                           </span>
                         </button>
                       )}
-                    </>
-                  )}
+                  </>
 
                   <div className="my-1 border-t border-[var(--m3-outline)]/65" />
 
@@ -1554,14 +1525,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
           </div>
         </header>
 
-        {showModePicker ? (
-          <ChatModePicker
-            activeMode={activeChatMode}
-            toolsCount={tools.length}
-            modelLabel={activeModelShort}
-            onSelectMode={handleChooseInitialMode}
-          />
-        ) : (
           <>
             {/* Collapsible Study Style Drawer */}
             {activeChatMode === 'study' && studyPlanOpen && (
@@ -1691,45 +1654,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
               className="chat-thread flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 pt-5 pb-8 space-y-5"
             >
               {(!activeConv || activeConv.messages.length === 0) && (
-                <div className="chat-empty max-w-lg mx-auto py-8 sm:py-12 text-center space-y-3">
-                  <span
-                    style={{
-                      background: activeModeMeta.accentTintBg,
-                      color:
-                        activeChatMode === 'study'
-                          ? 'var(--hub-on-secondary-container)'
-                          : 'var(--m3-on-primary-container)',
-                    }}
-                    className="w-12 h-12 rounded-2xl inline-flex items-center justify-center mx-auto"
-                  >
-                    <ActiveModeIcon className="w-5 h-5" />
-                  </span>
-                  <h1 className="font-display text-2xl font-bold text-[var(--hub-ink)] text-balance">
-                    {activeChatMode === 'study'
-                      ? 'What do you want to master?'
-                      : activeChatMode === 'general'
-                        ? 'What are we working on?'
-                        : 'What would you like to build?'}
-                  </h1>
-                  <p className="text-sm text-[var(--hub-muted)]">
-                    {(() => {
-                      const providerLabel =
-                        activeModel.id === 'cloud-auto'
-                          ? 'Automatic routing'
-                          : PROVIDER_INFO[activeModel.provider].name;
-                      const showProvider =
-                        providerLabel.toLowerCase() !== activeModelShort.toLowerCase();
-                      return (
-                        <>
-                          {activeModelShort}
-                          {showProvider ? ` · ${providerLabel}` : ''}
-                          {(activeChatMode === 'professional' || activeChatMode === 'coding') &&
-                            ` · ${activeToolsCount} active MCP tool${activeToolsCount === 1 ? '' : 's'}`}
-                        </>
-                      );
-                    })()}
-                  </p>
-                </div>
+                <NewChatHero project={activeProject} edit={()=>setProjectsModalOpen(true)} recent={conversations.filter(c=>c.id!==activeConv?.id && c.messages.length>0).slice(0,3)}
+                  select={selectConversation} connected={servers.filter(s=>s.enabled && s.status==='connected' && s.id!=='srv_sandbox').length}/>
               )}
 
               {activeConv?.messages.map((msg, msgIdx) => {
@@ -1857,7 +1783,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
 
                 const isStudyResponse = (msg.chatMode ?? activeChatMode) === 'study';
                 const msgModel = getModelById(msg.modelId ?? activeModel.id, dynamicModels);
-                const msgModelShort = getShortModelName(msgModel);
+                const msgModelShort = msg.modelId === 'github-review' ? 'GitHub' : getShortModelName(msgModel);
                 const savedNoteId = savedByMessageId.get(msg.id);
                 const isLatestCompleted = msgIdx === lastAssistantIdx;
 
@@ -1912,7 +1838,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                       durationMs={msg.thinkingDurationMs}
                     />
 
-                    {msg.toolCalls && msg.toolCalls.length > 0 && (
+                    {msg.modelId === 'demo-sandbox' && <p className="text-sm font-semibold">Simulation · Sandbox Demo</p>}
+                    {!msg.runTrace && msg.toolCalls && msg.toolCalls.length > 0 && (
                       <div className="space-y-1">
                         {msg.toolCalls.map((tc) => (
                           <ToolCallCard key={tc.id} record={tc} />
@@ -1960,7 +1887,10 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                           }}
                           className={`chat-reply-content min-w-0 ${isStudyResponse && !msg.isStreaming ? 'cursor-pointer' : ''}`}
                         >
-                          <MarkdownRenderer
+                          {msg.modelId === 'github-review' ? <>
+                            <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                            <button className="mt-3 rounded-full bg-blue-600 px-4 py-2 text-white" onClick={()=>{setReviewId(msg.id);setCodeWorkspaceOpen(false);setCanvasOpen(true);}}>Open in Canvas</button>
+                          </> : <MarkdownRenderer
                             content={msg.content}
                             isStreaming={msg.isStreaming}
                             a2uiEnabled={resolvedA2uiMode !== 'off'}
@@ -1981,7 +1911,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                             onOpenInCanvas={(payload, block) =>
                               handleOpenInCanvas(payload, msg.id, block)
                             }
-                          />
+                          />}
+                          {msg.content === connectPrompt && <button className="mt-2 text-blue-500" onClick={()=>setGithubConnectOpen(true)}>Connect GitHub</button>}
 
                           {msg.citations && msg.citations.length > 0 && (
                             <div className="mt-4 pt-3 border-t border-[var(--m3-outline)]/65 flex flex-wrap items-center gap-1.5">
@@ -2400,15 +2331,14 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                             Open Settings
                           </button>
                         )}
-                        {!msg.content &&
-                          !isRunning &&
+                        {!isRunning &&
                           !msg.error.toLowerCase().includes('api key') && (
                             <button
                               type="button"
                               onClick={() => void regenerateAssistantMessage(msg.id)}
                               className="shrink-0 text-xs font-semibold underline"
                             >
-                              Try again
+                              Retry
                             </button>
                           )}
                       </div>
@@ -2601,14 +2531,14 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                   data-testid="suggested-prompts-bar"
                   className="max-w-3xl mx-auto flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
                 >
-                  {activeModeMeta.suggestedPrompts.map((item) => (
+                  {['Draft a reply','Summarize this','Review a PR'].map((label) => (
                     <button
-                      key={item.label}
+                      key={label}
                       type="button"
-                      onClick={() => void handleQuickPrompt(item.prompt)}
+                      onClick={() => {setInput(label + ' ');composerRef.current?.focus();}}
                       className="min-h-[36px] px-3.5 rounded-full border border-[var(--m3-outline)] bg-[var(--m3-surface-container)]/90 text-xs font-medium text-[var(--hub-ink)] hover:border-[var(--m3-primary)]/60 whitespace-nowrap shrink-0 transition-colors"
                     >
-                      {item.label}
+                      {label}
                     </button>
                   ))}
                 </div>
@@ -3047,7 +2977,6 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
               </div>
             </form>
           </>
-        )}
       </div>
 
       {/* Pro Coding & Document Canvas Split Pane / Mobile Sheet */}
@@ -3059,9 +2988,11 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
           Canvas autosave failed. Export your work to retain a copy.
         </div>
       )}
+      {canvasOpen && reviewMessage && <PullRequestDiffPanel key={reviewId} message={reviewMessage}
+        context={{agent:activeAgent, servers, settings, project:activeProject}} close={()=>setCanvasOpen(false)}/>}
       <ProCanvasPanel
         key={JSON.stringify([canvasScope, activeConversationId])}
-        open={canvasOpen}
+        open={canvasOpen && !reviewMessage}
         artifact={canvasArtifact}
         storageScope={JSON.stringify([canvasScope, activeConversationId])}
         isRunning={isRunning}
@@ -3342,6 +3273,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         agents={agents}
         servers={servers}
         onSelectProject={(projectId) => setConversationProject(projectId)}
+        knownSecrets={Object.values(providerKeys)}
         onSaveProject={saveProject}
         onDeleteProject={deleteProject}
       />

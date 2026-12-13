@@ -1,3 +1,4 @@
+import { memoryKeys, memoryLabels, projectMemory } from '../../utils/projectMemory';
 import { getModelById } from '../../config/models';
 import type {
   A2uiMode,
@@ -396,6 +397,10 @@ export function composeEffectiveSystemPrompt(params: {
 
   if (params.project) {
     const projectLines = [`[ACTIVE PROJECT: ${params.project.name}]`];
+    const memory = projectMemory(params.project);
+    for (const key of memoryKeys) {
+      if (memory[key]) projectLines.push(memoryLabels[key] + ': ' + memory[key]);
+    }
     if (params.project.description.trim()) {
       projectLines.push(`Scope: ${params.project.description.trim()}`);
     }
@@ -572,6 +577,7 @@ export interface RunAgentLoopParams {
   maxSilentRepairs?: number;
   history: LlmConversationItem[];
   maxSteps: number;
+  retry?: boolean;
   confirmBeforeWrite: boolean;
   alwaysAllowedTools: string[];
   alwaysAllowedRules?: AlwaysAllowRule[];
@@ -776,7 +782,7 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
     }
   }
 
-  let activeModelId = modelId;
+  let activeModelId = params.retry ? 'cloud-auto' : modelId;
   let accumulatedText = '';
   let accumulatedReasoning = '';
   let stepsExecuted = 0;
@@ -869,10 +875,10 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
     try {
       const { usedModel } = await streamWithRateLimitFallback({
         primaryModelId: activeModelId,
-        fallbackModelIds: params.fallbackModelIds,
+        fallbackModelIds: params.retry ? undefined : params.fallbackModelIds,
         keys,
         dynamicModels,
-        manualModelOverrides,
+        manualModelOverrides: params.retry ? [] : manualModelOverrides,
         preferredRoutes: params.preferredRoutes,
         allowLocalTools,
         toolsOptional: false,
@@ -1404,7 +1410,7 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
       });
 
       const needsApproval =
-        taintedInjectionWarning !== null && !def.isReadOnly
+        (params.retry || taintedInjectionWarning !== null || def.originalName.startsWith("github_") || server.presetId === "github") && !def.isReadOnly
           ? true
           : policy === 'ask'
             ? confirmBeforeWrite && !def.isReadOnly && !alreadyAlwaysAllowed
@@ -1616,7 +1622,7 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
           current.record.arguments = resolution.editedArguments;
         }
 
-        if (resolution.decision === 'always_allow' && !taintedInjectionWarning) {
+        if (resolution.decision === 'always_allow' && !params.retry && !current.def.originalName.startsWith('github_') && !taintedInjectionWarning) {
           localAlwaysAllow.add(current.qualifiedKey);
           localAlwaysAllowRules.push({
             qualifiedKey: current.qualifiedKey,

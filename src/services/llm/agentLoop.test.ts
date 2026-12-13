@@ -76,7 +76,7 @@ function makeOpenAiSseResponse(chunks: Array<Record<string, unknown>>, status = 
   return new Response(lines, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 }
 
-test('agentLoop executes read-only tool, enforces write confirmation, and completes loop', async () => {
+for (const retry of [false,true]) test((retry ? 'retry with previous approval: ' : '') + 'agentLoop executes read-only tool, enforces write confirmation, and completes loop', async () => {
   let step = 0;
   const mockFetch = (async () => {
     step++;
@@ -139,8 +139,8 @@ test('agentLoop executes read-only tool, enforces write confirmation, and comple
     servers: [virtualServer],
     history: [{ role: 'user', text: 'Compute 6*7 and save a note' }],
     maxSteps: 10,
-    confirmBeforeWrite: true,
-    alwaysAllowedTools: [],
+    retry, confirmBeforeWrite: !retry,
+    alwaysAllowedTools: retry ? ['srv_virtual:workspace_create_note'] : [],
     signal: new AbortController().signal,
     fetchFn: mockFetch,
     callbacks: {
@@ -161,7 +161,7 @@ test('agentLoop executes read-only tool, enforces write confirmation, and comple
   });
 
   assert.deepEqual(approvalsRequested, ['workspace_create_note']);
-  assert.equal(alwaysAllowedAdded, 'srv_virtual:workspace_create_note');
+  assert.equal(alwaysAllowedAdded, retry ? '' : 'srv_virtual:workspace_create_note');
   assert.equal(res.toolCalls.length, 2);
   assert.equal(res.toolCalls[0].status, 'success');
   assert.equal(res.toolCalls[1].status, 'success');

@@ -6,9 +6,7 @@ import {
   ChevronRight,
   Fingerprint,
   KeyRound,
-  LayoutDashboard,
   MessageSquare,
-  Server,
   Settings,
   UserRound,
 } from 'lucide-react';
@@ -28,14 +26,11 @@ import { applyPixelThemeVars } from './utils/theme';
 
 const AgentsScreen = lazy(() => import('./features/agents/AgentsScreen').then(module => ({ default: module.AgentsScreen })));
 const ChatScreen = lazy(() => import('./features/chat/ChatScreen').then(module => ({ default: module.ChatScreen })));
-const DashboardScreen = lazy(() => import('./features/dashboard/DashboardScreen').then(module => ({ default: module.DashboardScreen })));
 const ServersScreen = lazy(() => import('./features/servers/ServersScreen').then(module => ({ default: module.ServersScreen })));
 const SettingsScreen = lazy(() => import('./features/settings/SettingsScreen').then(module => ({ default: module.SettingsScreen })));
 
-const NAV_TABS: Array<{ id: HubTabId; label: string; Icon: typeof LayoutDashboard }> = [
-  { id: 'dashboard', label: 'Overview', Icon: LayoutDashboard },
+const NAV_TABS: Array<{ id: HubTabId; label: string; Icon: typeof MessageSquare }> = [
   { id: 'chat', label: 'Chat', Icon: MessageSquare },
-  { id: 'servers', label: 'Servers', Icon: Server },
   { id: 'agents', label: 'Agents', Icon: Bot },
   { id: 'settings', label: 'Settings', Icon: Settings },
 ];
@@ -121,7 +116,7 @@ export default function App() {
   useEffect(() => {
     if (pendingDeepLinkServer && initialized && !isLocked && !vaultLocked &&
         (authUser || authGuestMode) && settings.onboardingCompleted) {
-      setActiveTab('servers');
+      setActiveTab('connections');
     }
   }, [
     pendingDeepLinkServer, initialized, isLocked, vaultLocked,
@@ -319,7 +314,8 @@ export default function App() {
     );
   }
 
-  const currentTabMeta = NAV_TABS.find(({ id }) => id === activeTab);
+  const navTab = activeTab === 'connections' ? 'settings' : activeTab;
+  const currentTabMeta = NAV_TABS.find(({ id }) => id === navTab);
 
   return (
     <ErrorBoundary>
@@ -332,7 +328,7 @@ export default function App() {
             <button
               type="button"
               className="workspace-brand"
-              onClick={() => setActiveTab('dashboard')}
+              onClick={() => setActiveTab('chat')}
               aria-label="MCP Hub Overview"
             >
               <BrandMark />
@@ -347,11 +343,11 @@ export default function App() {
                   onClick={() => setActiveTab(id)}
                   aria-label={label}
                   title={label}
-                  aria-current={activeTab === id ? 'page' : undefined}
+                  aria-current={navTab === id ? 'page' : undefined}
                 >
                   <Icon aria-hidden="true" />
                   <span>{label}</span>
-                  {activeTab === id && (
+                  {navTab === id && (
                     <ChevronRight aria-hidden="true" className="workspace-nav-chevron" />
                   )}
                 </button>
@@ -390,7 +386,7 @@ export default function App() {
                 <button
                   type="button"
                   className="workspace-brand md:hidden"
-                  onClick={() => setActiveTab('dashboard')}
+                  onClick={() => setActiveTab('chat')}
                   aria-label="MCP Hub Overview"
                 >
                   <BrandMark />
@@ -401,7 +397,7 @@ export default function App() {
                 <span className="workspace-location">{currentTabMeta?.label}</span>
               </div>
 
-              {activeTab !== 'chat' && activeTab !== 'dashboard' && (
+              {activeTab !== 'chat' && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('chat')}
@@ -425,7 +421,6 @@ export default function App() {
                       exit="exit"
                       className="h-full min-h-0"
                     >
-                      {activeTab === 'dashboard' && <DashboardScreen onNavigateTab={setActiveTab} />}
                       {activeTab === 'chat' && (
                         <ChatScreen
                           onOpenSettings={() => {
@@ -434,10 +429,14 @@ export default function App() {
                           }}
                         />
                       )}
-                      {activeTab === 'servers' && <ServersScreen />}
+                      {activeTab === 'connections' && <div className="flex h-full flex-col">
+                        <button className="self-start px-6 py-3 text-sm font-semibold text-[var(--m3-primary)]" onClick={()=>setActiveTab('settings')}>‹ Settings</button>
+                        <div className="min-h-0 flex-1"><ServersScreen /></div>
+                      </div>}
                       {activeTab === 'agents' && <AgentsScreen onOpenChat={() => setActiveTab('chat')} />}
                       {activeTab === 'settings' && (
                         <SettingsScreen
+                          onConnections={()=>setActiveTab('connections')}
                           initialSection={settingsSection}
                           onInitialSectionShown={() => setSettingsSection(undefined)}
                         />
@@ -453,7 +452,7 @@ export default function App() {
           <div className="workspace-mobile-dock-wrap">
             <nav aria-label="Mobile navigation" className="workspace-mobile-nav">
               {NAV_TABS.map(({ id, label, Icon }) => {
-                const isActive = activeTab === id;
+                const isActive = navTab === id;
                 return (
                   <button
                     key={id}
@@ -482,7 +481,7 @@ export default function App() {
           {!settings.onboardingCompleted && (
             <OnboardingModal
               onComplete={(tab) => {
-                if (pendingDeepLinkServer) setActiveTab('servers');
+                if (pendingDeepLinkServer) setActiveTab('connections');
                 else if (tab) setActiveTab(tab);
               }}
             />

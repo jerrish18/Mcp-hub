@@ -1,3 +1,4 @@
+import MobileServersScreen from "./servers";
 import { WorkspaceCard, WorkspaceHeading, useWorkspaceAppearance, useWorkspaceTheme, workspaceLayout } from '../../ui/workspace';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useEffect, useRef, useState } from 'react';
@@ -131,6 +132,13 @@ export default function MobileSettingsScreen() {
     });
   };
 
+  if (section === 'connections') return <View style={{flex:1,backgroundColor:theme.background}}>
+    <SafeAreaView edges={['top']}><Pressable onPress={()=>router.setParams({section:undefined,addUrl:undefined})}>
+      <Text style={{padding:14,color:theme.accent}}>‹ Settings</Text>
+    </Pressable></SafeAreaView>
+    <MobileServersScreen/>
+  </View>;
+
   const configuredStatuses = (['gemini', 'groq', 'openrouter', 'nvidia', 'modelscope', 'amd', 'cloudflare'] as CloudProvider[])
     .map((p) => providerValidation[p])
     .filter((v): v is ProviderValidationResult => Boolean(v && v.status !== 'unconfigured'));
@@ -139,6 +147,9 @@ export default function MobileSettingsScreen() {
     <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView ref={scrollRef} contentContainerStyle={workspaceLayout.page} keyboardShouldPersistTaps="handled">
         <WorkspaceHeading title="Settings" subtitle="Manage security, appearance, and provider keys." />
+        <Pressable onPress={()=>router.setParams({section:'connections'})}>
+          <Text style={{padding:16,color:theme.accent,fontWeight:'600'}}>Connections ›</Text>
+        </Pressable>
 
         <WorkspaceCard oledDark={oledBlack}>
           <Text style={{ fontSize: 15, fontWeight: '600', color: theme.text }}>

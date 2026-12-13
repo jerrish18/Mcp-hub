@@ -333,15 +333,15 @@ export function scoreModelForCodingRole(model: ModelConfig, role: CodingRole): n
 
 export function selectDefaultRoleModels(
   availableModels: ModelConfig[],
-  fallbackModelId = 'demo-sandbox'
+  fallbackModelId = 'cloud-auto'
 ): CodeRoleAssignments {
-  const usable = availableModels.filter((m) => normalizeModelId(m.id) !== 'cloud-auto');
+  const usable = availableModels.filter((m) => m.provider !== 'demo' && normalizeModelId(m.id) !== 'cloud-auto');
   const cloudUsable = usable.filter((m) => m.provider !== 'demo' && m.provider !== 'local');
   const pool = cloudUsable.length > 0 ? cloudUsable : usable;
   const normalizedFallback = normalizeModelId(fallbackModelId);
 
   if (pool.length === 0) {
-    const safeFallback = normalizedFallback === 'cloud-auto' ? 'demo-sandbox' : normalizedFallback;
+    const safeFallback = normalizedFallback;
     return {
       architect: safeFallback,
       coder: safeFallback,
@@ -357,7 +357,7 @@ export function selectDefaultRoleModels(
       const next = ranked.find((m) => m.id !== excludeId && scoreModelForCodingRole(m, role) > 0);
       if (next) return next.id;
     }
-    return ranked[0]?.id ?? (normalizedFallback === 'cloud-auto' ? 'demo-sandbox' : normalizedFallback);
+    return ranked[0]?.id ?? (normalizedFallback);
   };
 
   const architect = pickBest('architect');
