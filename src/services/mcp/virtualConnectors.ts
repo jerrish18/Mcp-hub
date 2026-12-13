@@ -1,3 +1,4 @@
+import { prTools, readPull } from './pullRequests';
 import { canvasFilePathError } from '../../utils/canvasArtifacts';
 import type { McpTool, ServerSecretPayload } from '../../types';
 import { redactSecrets } from '../../utils/redact';
@@ -57,6 +58,7 @@ export const YOUTUBE_TOOLS: McpTool[] = [
 ];
 
 export const GITHUB_TOOLS: McpTool[] = [
+  ...prTools,
   {
     name: 'github_list_repos',
     description: 'List repositories owned by or accessible to the authenticated GitHub account.',
@@ -939,6 +941,13 @@ export async function handleGithubVirtualMcp(params: {
       );
     }
 
+    if (prTools.some(tool => tool.name === name)) {
+      try {
+        return okText(id, JSON.stringify(await readPull(name, args, fetchFn, token)));
+      } catch (error) {
+        return errText(id, error instanceof Error && /^(GitHub API [0-9]+\.|Expected a repository)/.test(error.message) ? error.message : 'Could not load the pull request.');
+      }
+    }
     if (name === 'github_list_issues') {
       const owner = encodeURIComponent(String(args.owner ?? '').trim());
       const repo = encodeURIComponent(String(args.repo ?? '').trim());

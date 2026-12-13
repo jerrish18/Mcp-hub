@@ -1,3 +1,5 @@
+import { PullRequestDiffPanel } from './PullRequestDiffPanel';
+import { connectPrompt } from '../../services/mcp/review';
 import { useHubFields } from '../../store/useHubFields';
 import { useFocusTimer, formatPomodoroTime } from './useFocusTimer';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -303,6 +305,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const [vaultOpen, setVaultOpen] = useState(false);
 
   // Pro Canvas & Document Export state
+  const [reviewId, setReviewId] = useState('');
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [codeWorkspaceOpen, setCodeWorkspaceOpen] = useState(false);
   const wideWorkspace = useMediaQuery('(min-width: 1200px)');
@@ -391,6 +394,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const inspectedTrace =
     activeConv?.messages.find((message) => message.id === traceSheetState?.messageId)?.runTrace ??
     traceSheetState?.trace;
+  const reviewMessage = activeConv?.messages.find(m=>m.id===reviewId);
+  useEffect(()=>{ if (!canvasOpen) setReviewId(''); },[canvasOpen]);
   const dockTrace = Boolean(traceSheetState && wideWorkspace && !canvasOpen && !codeWorkspaceOpen);
   const activeAgent = agents.find((a) => a.id === activeConv?.agentId) ?? agents[0];
   const activeProject = activeConv?.projectId
@@ -1857,7 +1862,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
 
                 const isStudyResponse = (msg.chatMode ?? activeChatMode) === 'study';
                 const msgModel = getModelById(msg.modelId ?? activeModel.id, dynamicModels);
-                const msgModelShort = getShortModelName(msgModel);
+                const msgModelShort = msg.modelId === 'github-review' ? 'GitHub' : getShortModelName(msgModel);
                 const savedNoteId = savedByMessageId.get(msg.id);
                 const isLatestCompleted = msgIdx === lastAssistantIdx;
 
@@ -1960,7 +1965,10 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                           }}
                           className={`chat-reply-content min-w-0 ${isStudyResponse && !msg.isStreaming ? 'cursor-pointer' : ''}`}
                         >
-                          <MarkdownRenderer
+                          {msg.modelId === 'github-review' ? <>
+                            <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                            <button className="mt-3 rounded-full bg-blue-600 px-4 py-2 text-white" onClick={()=>{setReviewId(msg.id);setCodeWorkspaceOpen(false);setCanvasOpen(true);}}>Open in Canvas</button>
+                          </> : <MarkdownRenderer
                             content={msg.content}
                             isStreaming={msg.isStreaming}
                             a2uiEnabled={resolvedA2uiMode !== 'off'}
@@ -1981,7 +1989,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                             onOpenInCanvas={(payload, block) =>
                               handleOpenInCanvas(payload, msg.id, block)
                             }
-                          />
+                          />}
+                          {msg.content === connectPrompt && <button className="mt-2 text-blue-500" onClick={()=>setGithubConnectOpen(true)}>Connect GitHub</button>}
 
                           {msg.citations && msg.citations.length > 0 && (
                             <div className="mt-4 pt-3 border-t border-[var(--m3-outline)]/65 flex flex-wrap items-center gap-1.5">
@@ -3059,9 +3068,11 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
           Canvas autosave failed. Export your work to retain a copy.
         </div>
       )}
+      {canvasOpen && reviewMessage && <PullRequestDiffPanel key={reviewId} message={reviewMessage}
+        context={{agent:activeAgent, servers, settings, project:activeProject}} close={()=>setCanvasOpen(false)}/>}
       <ProCanvasPanel
         key={JSON.stringify([canvasScope, activeConversationId])}
-        open={canvasOpen}
+        open={canvasOpen && !reviewMessage}
         artifact={canvasArtifact}
         storageScope={JSON.stringify([canvasScope, activeConversationId])}
         isRunning={isRunning}

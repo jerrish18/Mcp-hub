@@ -1404,7 +1404,7 @@ export async function runAgentLoop(params: RunAgentLoopParams): Promise<AgentLoo
       });
 
       const needsApproval =
-        taintedInjectionWarning !== null && !def.isReadOnly
+        (taintedInjectionWarning !== null || def.originalName.startsWith("github_") || server.presetId === "github") && !def.isReadOnly
           ? true
           : policy === 'ask'
             ? confirmBeforeWrite && !def.isReadOnly && !alreadyAlwaysAllowed

@@ -1,3 +1,7 @@
+import { approvalChanges } from "@core/utils/approvalDiff";
+import { Linking } from "react-native";
+import { connectPrompt, tryReview } from '@core/services/mcp/review';
+import { redactSecrets } from '@core/utils/redact';
 import { BottomSheetModal } from '../../ui/BottomSheetModal';
 import { ChatReply } from '../../ui/ChatReply';
 import { NewChatHeroMobile } from '../../ui/NewChatHeroMobile';
@@ -213,15 +217,27 @@ export default function MobileChatScreen() {
   latestSessionRef.current = codingSession;
 
   const activeConvKey = activeConvId ?? '__new__';
+  useEffect(() => {
+    if (!activeConvId) return;
+    const key = activeConvId;
+    void sqliteHistoryDb.getKv<string>('draft:' + key).then(value => {
+      if (value) setDraftsByConvId(old => key in old ? old : {...old,[key]:value});
+    });
+  }, [activeConvId]);
   const input = getConversationDraft(draftsByConvId, activeConvKey);
   const setInput = (nextOrUpdater: string | ((prev: string) => string)) => {
     setDraftsByConvId((prevDrafts) => {
       const current = getConversationDraft(prevDrafts, activeConvKey);
       const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(current) : nextOrUpdater;
-      return setConversationDraft(prevDrafts, activeConvKey, next);
+      return next ? setConversationDraft(prevDrafts, activeConvKey, next) : {...prevDrafts, [activeConvKey]:""};
     });
   };
 
+  useEffect(() => {
+    if (!activeConvId || !(activeConvId in draftsByConvId)) return;
+    const timer = setTimeout(()=>void sqliteHistoryDb.setKv('draft:' + activeConvId,redactSecrets(input)),250);
+    return () => clearTimeout(timer);
+  }, [activeConvId,input,draftsByConvId]);
   const agent = agents.find((a) => a.id === selectedAgentId) ?? agents[0] ?? BUILT_IN_AGENTS[0];
   const model = getModelById(selectedModelId ?? agent.defaultModelId, cloudModels);
   const orchestration: CodeOrchestrationSettings = settings.codeOrchestration ?? DEFAULT_ORCHESTRATION;
@@ -777,6 +793,14 @@ export default function MobileChatScreen() {
     let keys: ProviderKeys = {};
     let chosenModelId = model.id;
     try {
+      await sqliteHistoryDb.setKv('draft:' + activeConvKey,'');
+      const review = await tryReview(trimmed,messages,{agent,servers,settings},ctrl.signal);
+      if (review) {
+        const done = latestMessages.map(m => m.id === assistantId ? {...m,...review,isStreaming:false} : m);
+        setMessages(done);
+        await persistConvSnapshot(done,trimmed);
+        return;
+      }
       keys = await loadProviderKeys();
       const manualOverrides = settings.manualModelOverrides ?? [];
       const available = getAvailableModels(keys, cloudModels, manualOverrides, providerValidation);
@@ -2108,7 +2132,15 @@ export default function MobileChatScreen() {
                     </View>
                   )}
 
-                  {item.content && <ChatReply content={item.content} theme={theme} />}
+                  {item.modelId === 'github-review' ? <>
+                    <Text selectable style={{color:theme.text}}>{item.content}</Text>
+                    {item.citations?.map(c=><Text key={c.url} style={{color:theme.accent}} onPress={()=>void Linking.openURL(c.url)}>{c.title}</Text>)}
+                    <Pressable onPress={async ()=>{
+                      await sqliteHistoryDb.setKv('draft:' + activeConvKey,redactSecrets(input));
+                      router.push({pathname:'/canvas',params:{url:item.citations?.[0]?.url, revision:item.content.slice(-12)}});
+                    }}><Text style={{color:theme.accent,paddingVertical:10}}>Open in Canvas</Text></Pressable>
+                  </> : item.content && <ChatReply content={item.content} theme={theme} />}
+                  {item.content === connectPrompt && <Text style={{color:theme.accent}} onPress={()=>router.navigate('/(tabs)/servers')}>Connect GitHub</Text>}
                   {item.error && <Text style={{ color: isDark ? '#fca5a5' : '#991b1b', lineHeight: 20 }}>{item.error}</Text>}
                   {!item.content && !item.error && item.isStreaming && <Text accessibilityLiveRegion="polite" style={{ color: theme.muted }}>Running…</Text>}
                 </View>
@@ -2135,7 +2167,7 @@ export default function MobileChatScreen() {
                     borderRadius: 10,
                   }}
                 >
-                  {JSON.stringify(pendingApproval.arguments, null, 2)}
+                  {pendingApproval.toolName.startsWith("github_create_") ? approvalChanges({}, pendingApproval.arguments, {}, pendingApproval.toolName).map(c=>c.name + "\n" + c.next).join("\n") : JSON.stringify(pendingApproval.arguments, null, 2)}
                 </Text></ScrollView>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   <Pressable
@@ -2145,13 +2177,13 @@ export default function MobileChatScreen() {
                   >
                     <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Deny</Text>
                   </Pressable>
-                  <Pressable
+                  {!pendingApproval.toolName.startsWith('github_') && <Pressable
                     accessibilityRole="button"
                     onPress={() => resolveApproval('always_allow')}
                     style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#0F766E' }}
                   >
                     <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Always allow</Text>
-                  </Pressable>
+                  </Pressable>}
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => resolveApproval('approve')}

@@ -1,3 +1,4 @@
+import { tryReview } from '../services/mcp/review';
 import { retentionDays, updateTrash } from '../services/storage/chatRecovery';
 import { acknowledge, markPending, pendingSync } from '../services/storage/syncQueue';
 import { create } from 'zustand';
@@ -1655,7 +1656,7 @@ export const useHubStore = create<HubState>((set, get) => {
       const isDestructive = toolDef?.annotations?.destructiveHint === true;
       let effectiveArgs = args;
 
-      if (!isReadOnly && state.settings.confirmBeforeWrite) {
+      if (!isReadOnly) {
         const rawDecision = await new Promise<ApprovalDecision | ApprovalResolution>((resolve) => {
           set({
             pendingApproval: {
@@ -2362,6 +2363,16 @@ export const useHubStore = create<HubState>((set, get) => {
         const activeProject = conv.projectId
           ? get().projects.find((p) => p.id === conv.projectId) ?? null
           : null;
+
+        const review = !attachments.length && await tryReview(text, conv.messages,
+          {agent, servers:state.servers, project:activeProject, settings:state.settings}, abortController.signal);
+        if (review) {
+          updateAssistantMsg({...review, isStreaming:false});
+          const saved = get().conversations.find(c => c.id === conv!.id);
+          if (saved) await historyDb.saveConversation(saved, scope);
+          scheduleRemoteSync();
+          return;
+        }
 
         if (chatMode === 'professional') {
           const { tools } = buildAgentToolCatalog(
