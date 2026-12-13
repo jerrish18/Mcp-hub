@@ -7,8 +7,13 @@ export function diffRows(file: PullFile) {
   if (file.truncated) return raw;
   try {
     const [parsed] = parsePatch('--- a/file\n+++ b/file\n' + file.patch);
-    return parsed?.hunks.length ? parsed.hunks.flatMap(h => [
-      '@@ -' + h.oldStart + ',' + h.oldLines + ' +' + h.newStart + ',' + h.newLines + ' @@', ...h.lines,
-    ]) : raw;
-  } catch { return raw; }
+    return parsed?.hunks.length
+      ? parsed.hunks.flatMap((h) => [
+          '@@ -' + h.oldStart + ',' + h.oldLines + ' +' + h.newStart + ',' + h.newLines + ' @@',
+          ...h.lines,
+        ])
+      : raw;
+  } catch {
+    return raw;
+  }
 }

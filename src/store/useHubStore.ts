@@ -9,6 +9,7 @@ import {
   buildAgentToolCatalog,
   durationToExpiresAt,
   pruneExpiredAlwaysAllowRules,
+  resolveToolPermissionPolicy,
   runAgentLoop,
 } from '../services/llm/agentLoop';
 import {
@@ -1630,7 +1631,20 @@ export const useHubStore = create<HubState>((set, get) => {
           durationMs: 0,
         };
       }
+      if (!server.enabled || server.disabledTools.includes(toolName) || state.pendingApproval) {
+        return {ok:false,error:'Tool unavailable or another approval is pending.',durationMs:0};
+      }
       const toolDef = server.tools.find((t) => t.name === toolName);
+      const conversation = state.conversations.find(c => c.id === state.activeConversationId);
+      const agent = state.agents.find(a => a.id === conversation?.agentId) ?? state.agents[0];
+      const project = state.projects.find(p => p.id === conversation?.projectId);
+      const allowed = agent && buildAgentToolCatalog(agent, [server], project?.allowedServerIds).tools
+        .some(t => t.originalName === toolName);
+      const denied = (argumentsToCheck: Record<string, unknown>) => !allowed || resolveToolPermissionPolicy({
+        agent, qualifiedKey: server.id + ':' + toolName, toolName, args: argumentsToCheck,
+        settingsToolPolicies: state.settings.toolPolicies,
+      }) === 'deny';
+      if (denied(args)) return {ok:false, error:'Tool blocked by policy.', durationMs:0};
       const isReadOnly = toolDef?.annotations?.readOnlyHint === true;
       const isDestructive = toolDef?.annotations?.destructiveHint === true;
       let effectiveArgs = args;
@@ -1662,6 +1676,7 @@ export const useHubStore = create<HubState>((set, get) => {
           };
         }
         if (resolution.editedArguments) {
+          if (denied(resolution.editedArguments)) return {ok:false, error:'Edited arguments blocked by policy.', durationMs:0};
           effectiveArgs = resolution.editedArguments;
         }
       }

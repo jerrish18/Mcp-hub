@@ -16,7 +16,11 @@ export function projectMemory(input: ProjectMemory, secrets: string[] = []): Pro
     const value = typeof input[key] === 'string' ? input[key]?.trim() : '';
     if (!value || value.length > (key === 'repo' || key === 'branch' ? 200 : 500)) continue;
     if (key === 'repo' && !/^[a-z0-9-]+\/(?!\.{1,2}$)[\w.-]+$/i.test(value)) continue;
-    if (redactSecrets(value, secrets) !== value || /(?:gh[ousr]_|glpat-|-----BEGIN .*PRIVATE KEY|:\/\/[^/\s]+:[^/\s]+@)/i.test(value)) continue;
+    if (
+      redactSecrets(value, secrets) !== value ||
+      /(?:gh[ousr]_|glpat-|-----BEGIN .*PRIVATE KEY|:\/\/[^/\s]+:[^/\s]+@)/i.test(value)
+    )
+      continue;
     result[key] = value;
   }
   return result;

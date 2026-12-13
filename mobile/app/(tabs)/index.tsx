@@ -1,3 +1,4 @@
+import { RunDetails } from '../../ui/RunDetails';
 import { approvalChanges } from "@core/utils/approvalDiff";
 import { Linking } from "react-native";
 import { connectPrompt, tryReview } from '@core/services/mcp/review';
@@ -925,6 +926,10 @@ export default function MobileChatScreen() {
               );
               setMessages(latestMessages);
             },
+            onTraceUpdated: (trace) => {
+              latestMessages = latestMessages.map(m=>m.id===assistantId ? {...m,runTrace:trace} : m);
+              setMessages(latestMessages);
+            },
             onFallbackNotice: () => {},
             requestApproval: (req) => {
               void scheduleApprovalNeededNotification(req.serverName, req.toolName);
@@ -949,6 +954,7 @@ export default function MobileChatScreen() {
             ? {
                 ...m,
                 content: res.finalText,
+                runTrace: res.runTrace,
                 reasoning: res.finalReasoning,
                 modelId: res.usedModelId,
                 isStreaming: false,
@@ -2040,11 +2046,7 @@ export default function MobileChatScreen() {
                     {item.role === 'assistant' ? 'Assistant' : 'Workspace'}
                   </Text>
                   {item.modelId === 'demo-sandbox' && <Text style={{color:theme.muted}}>Simulation · Sandbox Demo</Text>}
-                  {item.toolCalls && item.toolCalls.length > 0 && (
-                    <Text style={{ fontSize: 12, lineHeight: 17, color: theme.muted }}>
-                      {item.toolCalls.map((tool) => `${tool.toolName} (${tool.status})`).join(' · ')}
-                    </Text>
-                  )}
+                  <RunDetails message={item} />
                   {!!item.reasoning && (
                     <View>
                       <Pressable accessibilityRole="button" accessibilityState={{ expanded: showReasoning === item.id }}
