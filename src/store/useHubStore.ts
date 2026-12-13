@@ -278,7 +278,7 @@ export interface HubState {
   updateMessageA2uiState: (messageId: string, patch: Partial<A2uiWidgetState>) => void;
   sendMessage: (
     text: string,
-    options?: { autoApproveWrites?: boolean; attachments?: ChatAttachment[]; displayText?: string }
+    options?: { autoApproveWrites?: boolean; retry?: boolean; attachments?: ChatAttachment[]; displayText?: string }
   ) => Promise<void>;
   stopRun: () => void;
   resolvePendingApproval: (decision: ApprovalDecision | ApprovalResolution) => void;
@@ -507,13 +507,8 @@ export const useHubStore = create<HubState>((set, get) => {
       let mergedConvs = merged.conversations.filter(c =>
         !removals.some(r => r.kind === 'conversation' && r.id === c.id)).map(migrateConversation);
       if (mergedConvs.length === 0) {
-        const keys = get().providerKeys;
         const defaultAgent = merged.agents[0] ?? BUILT_IN_AGENTS[0];
-        const hasAnyRealKey = Boolean(
-          keys.gemini || keys.groq || keys.openrouter || keys.nvidia || keys.modelscope || keys.amd ||
-          hasConfiguredCloudKey('cloudflare', keys)
-        );
-        const firstModel = hasAnyRealKey || defaultAgent.defaultChatMode === 'coding' ? 'cloud-auto' : 'demo-sandbox';
+        const firstModel = 'cloud-auto';
         mergedConvs = [createNewConversation(defaultAgent, firstModel)];
       }
 
@@ -609,13 +604,8 @@ export const useHubStore = create<HubState>((set, get) => {
       retryLater();
       // Ensure at least one conversation exists locally even if remote sync errored
       if (get().conversations.length === 0) {
-        const keys = get().providerKeys;
         const defaultAgent = get().agents[0] ?? BUILT_IN_AGENTS[0];
-        const hasAnyRealKey = Boolean(
-          keys.gemini || keys.groq || keys.openrouter || keys.nvidia || keys.modelscope || keys.amd ||
-          hasConfiguredCloudKey('cloudflare', keys)
-        );
-        const firstModel = hasAnyRealKey || defaultAgent.defaultChatMode === 'coding' ? 'cloud-auto' : 'demo-sandbox';
+        const firstModel = 'cloud-auto';
         const fresh = createNewConversation(defaultAgent, firstModel);
         await historyDb.saveConversation(fresh, scope);
         set({ conversations: [fresh], activeConversationId: fresh.id });
@@ -639,13 +629,8 @@ export const useHubStore = create<HubState>((set, get) => {
     if (runId !== activeSyncRun) return;
 
     if (guestConvs.length === 0) {
-      const keys = get().providerKeys;
       const defaultAgent = guestMeta.agents[0] ?? BUILT_IN_AGENTS[0];
-      const hasAnyRealKey = Boolean(
-        keys.gemini || keys.groq || keys.openrouter || keys.nvidia || keys.modelscope || keys.amd ||
-        hasConfiguredCloudKey('cloudflare', keys)
-      );
-      const firstModel = hasAnyRealKey || defaultAgent.defaultChatMode === 'coding' ? 'cloud-auto' : 'demo-sandbox';
+      const firstModel = 'cloud-auto';
       const fresh = createNewConversation(defaultAgent, firstModel);
       guestConvs = [fresh];
       await historyDb.saveConversation(fresh, 'guest');
@@ -799,11 +784,7 @@ export const useHubStore = create<HubState>((set, get) => {
       let nextConvs = convs;
       if (!activeConvId) {
         const defaultAgent = state.agents[0] ?? BUILT_IN_AGENTS[0];
-        const hasAnyRealKey = Boolean(
-          keys.gemini || keys.groq || keys.openrouter || keys.nvidia || keys.modelscope || keys.amd ||
-          hasConfiguredCloudKey('cloudflare', keys)
-        );
-        const firstModel = hasAnyRealKey || defaultAgent.defaultChatMode === 'coding' ? 'cloud-auto' : 'demo-sandbox';
+        const firstModel = 'cloud-auto';
         const fresh = createNewConversation(defaultAgent, firstModel);
         nextConvs = [fresh];
         activeConvId = fresh.id;
@@ -1383,9 +1364,6 @@ export const useHubStore = create<HubState>((set, get) => {
         state.agents.find((a) => a.id === agentId) ??
         state.agents[0] ??
         BUILT_IN_AGENTS[0];
-      const hasAnyRealKey = CLOUD_PROVIDERS.some(
-        (provider) => provider !== 'kilo' && hasConfiguredCloudKey(provider, state.providerKeys)
-      );
       const available = getAvailableModels(
         state.providerKeys,
         state.dynamicModels,
@@ -1394,7 +1372,7 @@ export const useHubStore = create<HubState>((set, get) => {
       );
       const preferred = available.find((model) => model.id === normalizeModelId(agent.defaultModelId));
       const chosenModel = modelId ?? (agent.defaultChatMode === 'coding' ? 'cloud-auto'
-        : preferred?.id ?? (hasAnyRealKey || available.some((model) => model.routes?.length) ? 'cloud-auto' : 'demo-sandbox'));
+        : preferred?.id ?? 'cloud-auto');
       const conv = createNewConversation(agent, chosenModel);
       set((s) => ({
         conversations: [conv, ...s.conversations],
@@ -1989,6 +1967,10 @@ export const useHubStore = create<HubState>((set, get) => {
       }
       if (userIdx === -1) return;
       const userMsg = conv.messages[userIdx];
+      if (conv.messages[idx].error) {
+        await get().sendMessage(userMsg.content, { retry:true, attachments:userMsg.attachments, displayText:userMsg.displayContent });
+        return;
+      }
 
       let truncated: Conversation | undefined;
       set((s) => ({
@@ -2009,6 +1991,7 @@ export const useHubStore = create<HubState>((set, get) => {
       await get().sendMessage(userMsg.content, {
         attachments: userMsg.attachments,
         displayText: userMsg.displayContent,
+        retry: true,
       });
     },
 
@@ -2264,7 +2247,7 @@ export const useHubStore = create<HubState>((set, get) => {
         citations: [],
         chatMode,
         knowledgeSource,
-        modelId: conv.modelId,
+        modelId: options?.retry ? 'cloud-auto' : conv.modelId,
         agentId: agent.id,
         effort: conv.effort,
         createdAt: Date.now(),
@@ -2436,27 +2419,7 @@ export const useHubStore = create<HubState>((set, get) => {
             onTraceUpdated: (liveTrace: RunTrace) => {
               updateAssistantMsg({ runTrace: liveTrace });
             },
-            onFallbackNotice: (fromModel: ModelConfig, toModel: ModelConfig, reason: string) => {
-              flushPendingDeltas();
-              const shortReason = reason.includes('503')
-                ? 'high demand (503)'
-                : reason.includes('429')
-                  ? 'a rate limit (429)'
-                  : 'a provider error';
-              const noticeMsg: ChatMessage = {
-                id: `msg_notice_${Date.now()}`,
-                role: 'system_notice',
-                content: `${fromModel.label} via ${fromModel.provider} hit ${shortReason}. Switched to ${toModel.label} via ${toModel.provider}.`,
-                createdAt: Date.now(),
-              };
-              patchConv((c) => {
-                const idx = c.messages.findIndex((m) => m.id === assistantMsgId);
-                const copy = [...c.messages];
-                if (idx >= 0) copy.splice(idx, 0, noticeMsg);
-                else copy.push(noticeMsg);
-                return { ...c, messages: copy };
-              });
-            },
+            onFallbackNotice: () => {},
             requestApproval: (approval: Omit<PendingApproval, 'resolve'>) => {
               flushPendingDeltas();
               return new Promise<ApprovalDecision | ApprovalResolution>((resolve) => {
@@ -2499,13 +2462,14 @@ export const useHubStore = create<HubState>((set, get) => {
             attachments,
             session: initialSession,
             orchestration,
-            activeModelId: conv.modelId,
+            activeModelId: options?.retry ? 'cloud-auto' : conv.modelId,
             effort: conv.effort,
             agent,
             project: activeProject,
             keys: get().providerKeys,
             dynamicModels: get().dynamicModels,
-            manualModelOverrides: get().settings.manualModelOverrides ?? [],
+            retry: options?.retry,
+          manualModelOverrides: options?.retry ? [] : get().settings.manualModelOverrides ?? [],
             providerValidation: get().providerValidation,
             preferredRoutes: get().settings.preferredRoutes,
             allowLocalTools: Boolean(get().settings.localModelToolsEnabled),
@@ -2550,13 +2514,14 @@ export const useHubStore = create<HubState>((set, get) => {
             plan: planResult.plan,
             session: planResult.session,
             orchestration,
-            activeModelId: conv.modelId,
+            activeModelId: options?.retry ? 'cloud-auto' : conv.modelId,
             effort: conv.effort,
             agent,
             project: activeProject,
             keys: get().providerKeys,
             dynamicModels: get().dynamicModels,
-            manualModelOverrides: get().settings.manualModelOverrides ?? [],
+            retry: options?.retry,
+          manualModelOverrides: options?.retry ? [] : get().settings.manualModelOverrides ?? [],
             providerValidation: get().providerValidation,
             preferredRoutes: get().settings.preferredRoutes,
             resumeMode: 'fresh',
@@ -2603,7 +2568,7 @@ export const useHubStore = create<HubState>((set, get) => {
 
         const result = await runAgentLoop({
           agent,
-          modelId: conv.modelId,
+          modelId: options?.retry ? 'cloud-auto' : conv.modelId,
           effort: conv.effort,
           chatMode,
           studyInstructions,
@@ -2613,7 +2578,8 @@ export const useHubStore = create<HubState>((set, get) => {
           project: activeProject,
           keys: get().providerKeys,
           dynamicModels: get().dynamicModels,
-          manualModelOverrides: get().settings.manualModelOverrides ?? [],
+          retry: options?.retry,
+          manualModelOverrides: options?.retry ? [] : get().settings.manualModelOverrides ?? [],
           preferredRoutes: get().settings.preferredRoutes,
           allowLocalTools: Boolean(get().settings.localModelToolsEnabled),
           servers: get().servers,
@@ -2657,27 +2623,7 @@ export const useHubStore = create<HubState>((set, get) => {
             onTraceUpdated: (liveTrace: RunTrace) => {
               updateAssistantMsg({ runTrace: liveTrace });
             },
-            onFallbackNotice: (fromModel, toModel, reason) => {
-              flushPendingDeltas();
-              const shortReason = reason.includes('503')
-                ? 'high demand (503)'
-                : reason.includes('429')
-                  ? 'a rate limit (429)'
-                  : 'a provider error';
-              const noticeMsg: ChatMessage = {
-                id: `msg_notice_${Date.now()}`,
-                role: 'system_notice',
-                content: `${fromModel.label} via ${fromModel.provider} hit ${shortReason}. Switched to ${toModel.label} via ${toModel.provider}.`,
-                createdAt: Date.now(),
-              };
-              patchConv((c) => {
-                const idx = c.messages.findIndex((m) => m.id === assistantMsgId);
-                const copy = [...c.messages];
-                if (idx >= 0) copy.splice(idx, 0, noticeMsg);
-                else copy.push(noticeMsg);
-                return { ...c, messages: copy };
-              });
-            },
+            onFallbackNotice: () => {},
             requestApproval: (approval) => {
               flushPendingDeltas();
               return new Promise((resolve) => {
@@ -2766,7 +2712,7 @@ export const useHubStore = create<HubState>((set, get) => {
               ? {
                   ...m,
                   isStreaming: false,
-                  ...(stopped ? { content: m.content || '_Generation stopped._' } : { error: msg }),
+                  ...(stopped ? { content: m.content || '_Generation stopped._' } : { error: m.content ? 'Incomplete reply · ' + msg : msg }),
                 }
               : m
           ),
@@ -2901,26 +2847,7 @@ export const useHubStore = create<HubState>((set, get) => {
                 ),
               }));
             },
-            onFallbackNotice: (fromModel, toModel, reason) => {
-              const shortReason = reason.includes('503')
-                ? 'high demand (503)'
-                : reason.includes('429')
-                  ? 'a rate limit (429)'
-                  : 'a provider error';
-              const noticeMsg: ChatMessage = {
-                id: `msg_notice_${Date.now()}`,
-                role: 'system_notice',
-                content: `${fromModel.label} via ${fromModel.provider} hit ${shortReason}. Switched to ${toModel.label} via ${toModel.provider}.`,
-                createdAt: Date.now(),
-              };
-              patchConv((c) => {
-                const idx = c.messages.findIndex((m) => m.id === messageId);
-                const copy = [...c.messages];
-                if (idx >= 0) copy.splice(idx, 0, noticeMsg);
-                else copy.push(noticeMsg);
-                return { ...c, messages: copy };
-              });
-            },
+            onFallbackNotice: () => {},
             requestApproval: (approval) =>
               new Promise((resolve) => {
                 set({

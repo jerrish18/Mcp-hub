@@ -757,11 +757,11 @@ export default function MobileChatScreen() {
     }
   };
 
-  const handleSend = async () => {
-    const trimmed = input.trim();
+  const handleSend = async (retryText?: string) => {
+    const trimmed = (retryText ?? input).trim();
     if (!trimmed || running) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setInput('');
+    if (!retryText) setInput('');
     followLatest.current = true;
 
     const userMsg: ChatMessage = {
@@ -793,7 +793,7 @@ export default function MobileChatScreen() {
     let keys: ProviderKeys = {};
     let chosenModelId = model.id;
     try {
-      await sqliteHistoryDb.setKv('draft:' + activeConvKey,'');
+      if (!retryText) await sqliteHistoryDb.setKv('draft:' + activeConvKey,'');
       const review = await tryReview(trimmed,messages,{agent,servers,settings},ctrl.signal);
       if (review) {
         const done = latestMessages.map(m => m.id === assistantId ? {...m,...review,isStreaming:false} : m);
@@ -804,10 +804,10 @@ export default function MobileChatScreen() {
       keys = await loadProviderKeys();
       const manualOverrides = settings.manualModelOverrides ?? [];
       const available = getAvailableModels(keys, cloudModels, manualOverrides, providerValidation);
-      const modelId = selectedModelId === 'cloud-auto' || (chatMode === 'coding' && !selectedModelId)
+      const modelId = retryText || selectedModelId === 'cloud-auto' || (chatMode === 'coding' && !selectedModelId)
         ? 'cloud-auto' : available.some((candidate) => candidate.id === model.id) ? model.id
           : selectedModelId && chatMode === 'coding' ? selectedModelId
-            : available.some((candidate) => candidate.routes?.length) ? 'cloud-auto' : 'demo-sandbox';
+            : 'cloud-auto';
       chosenModelId = modelId;
 
       if (chatMode === 'coding') {
@@ -821,7 +821,8 @@ export default function MobileChatScreen() {
           agent,
           keys,
           dynamicModels: cloudModels,
-          manualModelOverrides: manualOverrides,
+          retry: Boolean(retryText),
+          manualModelOverrides: retryText ? [] : manualOverrides,
           providerValidation,
           preferredRoutes: settings.preferredRoutes,
           allowLocalTools: Boolean(settings.localModelToolsEnabled),
@@ -849,7 +850,8 @@ export default function MobileChatScreen() {
             agent,
             keys,
             dynamicModels: cloudModels,
-            manualModelOverrides: manualOverrides,
+            retry: Boolean(retryText),
+          manualModelOverrides: retryText ? [] : manualOverrides,
             providerValidation,
             preferredRoutes: settings.preferredRoutes,
             resumeMode: 'fresh',
@@ -889,7 +891,8 @@ export default function MobileChatScreen() {
           modelId,
           chatMode,
           dynamicModels: cloudModels,
-          manualModelOverrides: manualOverrides,
+          retry: Boolean(retryText),
+          manualModelOverrides: retryText ? [] : manualOverrides,
           preferredRoutes: settings.preferredRoutes,
           allowLocalTools: Boolean(settings.localModelToolsEnabled),
           fetchFn: expoFetch as unknown as typeof fetch,
@@ -901,6 +904,7 @@ export default function MobileChatScreen() {
           maxSteps: settings.maxAgentSteps,
           confirmBeforeWrite: settings.confirmBeforeWrite,
           alwaysAllowedTools: settings.alwaysAllowedTools,
+          toolPolicies: settings.toolPolicies,
           signal: ctrl.signal,
           callbacks: {
             onTextDelta: (fullText) => {
@@ -976,7 +980,7 @@ export default function MobileChatScreen() {
               codingPlan: m.codingPlan
                 ? { ...m.codingPlan, phase: (isAbort ? 'paused' : 'failed') as CodingPlan['phase'], updatedAt: Date.now() }
                 : m.codingPlan,
-              error: isAbort ? undefined : message,
+              error: isAbort ? undefined : m.content ? 'Incomplete reply · ' + message : message,
               content: isAbort && chatMode === 'coding' ? (m.content || 'Paused at checkpoint.') : m.content,
               isStreaming: false,
             }
@@ -2030,6 +2034,7 @@ export default function MobileChatScreen() {
                   <Text style={{ color: theme.muted, fontWeight: '600', fontSize: 12 }}>
                     {item.role === 'assistant' ? 'Assistant' : 'Workspace'}
                   </Text>
+                  {item.modelId === 'demo-sandbox' && <Text style={{color:theme.muted}}>Simulation · Sandbox Demo</Text>}
                   {item.toolCalls && item.toolCalls.length > 0 && (
                     <Text style={{ fontSize: 12, lineHeight: 17, color: theme.muted }}>
                       {item.toolCalls.map((tool) => `${tool.toolName} (${tool.status})`).join(' · ')}
@@ -2154,6 +2159,10 @@ export default function MobileChatScreen() {
                   </> : item.content && <ChatReply content={item.content} theme={theme} />}
                   {item.content === connectPrompt && <Text style={{color:theme.accent}} onPress={()=>router.navigate({pathname:'/(tabs)/settings',params:{section:'connections'}})}>Connect GitHub</Text>}
                   {item.error && <Text style={{ color: isDark ? '#fca5a5' : '#991b1b', lineHeight: 20 }}>{item.error}</Text>}
+                  {item.error && !running && !plan && item.id === messages.at(-1)?.id &&
+                    <Pressable onPress={()=>void handleSend(messages.slice().reverse().find(m=>m.role==='user')?.content)}>
+                      <Text style={{color:theme.accent,paddingVertical:10}}>Retry</Text>
+                    </Pressable>}
                   {!item.content && !item.error && item.isStreaming && <Text accessibilityLiveRegion="polite" style={{ color: theme.muted }}>Running…</Text>}
                 </View>
               );

@@ -470,7 +470,7 @@ test('linked unverified and expired models are discoverable but never automatica
   const explicitlyEnabled = getOrchestratorModels({ ...catalog, manualModelOverrides });
   assert.ok(explicitlyEnabled.some((model) => model.id === manualModelOverrides[0]));
   const automatic = resolveCodingRoleModel('coder', undefined, explicitlyEnabled, 'cloud-auto');
-  assert.equal(automatic.model.id, 'demo-sandbox');
+  assert.equal(automatic.model.id, 'cloud-auto');
   assert.deepEqual(automatic.fallbackChain, []);
   assert.deepEqual(getFallbackModelCandidates('cloud-auto', catalog.keys, explicitlyEnabled, {
     manualModelOverrides, fallbackModelIds: manualModelOverrides, autoFallback: true,

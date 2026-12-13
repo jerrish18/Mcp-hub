@@ -660,8 +660,13 @@ export async function handleGithubVirtualMcp(params: {
         { headers: authHeaders }
       );
       if (lookupRes.ok) {
-        const existing = (await lookupRes.json()) as { sha?: string };
+        const existing = (await lookupRes.json()) as { sha?: string; content?: string; encoding?: string };
+        if (existing.encoding === 'base64' && existing.content?.replace(/\s/g, '') === utf8ToBase64(content)) {
+          return okText(id, 'Already applied. No commit created.');
+        }
         existingSha = existing.sha;
+      } else if (lookupRes.status !== 404) {
+        return errText(id, 'Unable to verify current file. No changes made.');
       }
 
       const putRes = await fetchFn(
@@ -895,6 +900,10 @@ export async function handleGithubVirtualMcp(params: {
         return errText(id, `GitHub tree error ${treeRes.status}: ${redactSecrets(await treeRes.text(), [token])}`);
       }
       const newTree = (await treeRes.json()) as { sha: string };
+
+      if (!createRef && baseTreeSha && newTree.sha === baseTreeSha) {
+        return okText(id, JSON.stringify({ alreadyApplied:true, branch, commitSha:headSha }));
+      }
 
       const newCommitRes = await fetchFn(`https://api.github.com/repos/${owner}/${repo}/git/commits`, {
         method: 'POST',

@@ -1837,7 +1837,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                       durationMs={msg.thinkingDurationMs}
                     />
 
-                    {msg.toolCalls && msg.toolCalls.length > 0 && (
+                    {msg.modelId === 'demo-sandbox' && <p className="text-sm font-semibold">Simulation · Sandbox Demo</p>}
+                    {!msg.runTrace && msg.toolCalls && msg.toolCalls.length > 0 && (
                       <div className="space-y-1">
                         {msg.toolCalls.map((tc) => (
                           <ToolCallCard key={tc.id} record={tc} />
@@ -2329,15 +2330,14 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                             Open Settings
                           </button>
                         )}
-                        {!msg.content &&
-                          !isRunning &&
+                        {!isRunning &&
                           !msg.error.toLowerCase().includes('api key') && (
                             <button
                               type="button"
                               onClick={() => void regenerateAssistantMessage(msg.id)}
                               className="shrink-0 text-xs font-semibold underline"
                             >
-                              Try again
+                              Retry
                             </button>
                           )}
                       </div>
