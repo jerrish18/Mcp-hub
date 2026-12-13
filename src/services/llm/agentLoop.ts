@@ -1,3 +1,4 @@
+import { memoryKeys, memoryLabels, projectMemory } from '../../utils/projectMemory';
 import { getModelById } from '../../config/models';
 import type {
   A2uiMode,
@@ -396,6 +397,10 @@ export function composeEffectiveSystemPrompt(params: {
 
   if (params.project) {
     const projectLines = [`[ACTIVE PROJECT: ${params.project.name}]`];
+    const memory = projectMemory(params.project);
+    for (const key of memoryKeys) {
+      if (memory[key]) projectLines.push(memoryLabels[key] + ': ' + memory[key]);
+    }
     if (params.project.description.trim()) {
       projectLines.push(`Scope: ${params.project.description.trim()}`);
     }

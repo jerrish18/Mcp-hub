@@ -10,6 +10,7 @@ import {
   computeStudyNoteSignature,
   sanitizeConversationForSync,
   sanitizeSettingsForSync,
+  sanitizeProjectsForSync,
   type RemoteSyncBaseline,
 } from './syncDiff';
 
@@ -263,4 +264,18 @@ test('an earlier sync cannot acknowledge a newer deletion or another account', (
   assert.equal(pendingSync('app:b'), undefined);
   acknowledge('app:a', pendingSync('app:a')?.version);
   assert.equal(pendingSync('app:a'), undefined);
+});
+
+test('project memory is optional and rejects credentials, malformed names and oversized values',()=>{
+  const project = {id:'proj_1',name:'Hub',description:'',instructions:'',pinnedFiles:[],updatedAt:1};
+  const [saved,legacy,unsafe] = sanitizeProjectsForSync([
+    {...project,repo:'team/hub',branch:'main',lastDecision:'Read only',nextStep:'Review'},
+    {...project,id:'legacy'},
+    {...project,id:'unsafe',repo:'https://github.com/team/hub',branch:'ghp_'+'x'.repeat(28),lastDecision:'password=hidden',nextStep:'x'.repeat(501)},
+  ]);
+  assert.equal(saved.repo,'team/hub');
+  assert.equal(saved.nextStep,'Review');
+  for(const p of [legacy,unsafe]) {
+    for(const key of ['repo','branch','lastDecision','nextStep']) assert.ok(!(key in p));
+  }
 });

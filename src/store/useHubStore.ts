@@ -1,3 +1,4 @@
+import { projectMemory } from '../utils/projectMemory';
 import { tryReview } from '../services/mcp/review';
 import { retentionDays, updateTrash } from '../services/storage/chatRecovery';
 import { acknowledge, markPending, pendingSync } from '../services/storage/syncQueue';
@@ -1762,6 +1763,7 @@ export const useHubStore = create<HubState>((set, get) => {
     saveProject: (project) => {
       const now = Date.now();
       const entry: ProjectProfile = {
+        ...projectMemory(project, Object.values(get().providerKeys)),
         id: project.id ?? `proj_${now}_${Math.random().toString(36).slice(2, 6)}`,
         name: project.name.trim() || 'Untitled Project',
         description: project.description.trim(),

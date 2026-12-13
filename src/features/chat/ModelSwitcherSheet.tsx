@@ -152,6 +152,9 @@ export function ModelSwitcherSheet({
             <RefreshCw aria-hidden="true" className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
           </button>
         </div>
+        <p role="status" className="text-xs text-[var(--hub-muted)]">
+          {search ? visibleModels.length + ' available matches' : 'Current · ' + (models.find(m=>m.id===selectedId)?.label ?? (selectedId==='cloud-auto' ? 'Automatic' : selectedId))}
+        </p>
         {refreshStatus && <p role="status" className="text-xs text-[var(--hub-muted)]">{refreshStatus}</p>}
         <div className="flex flex-wrap gap-2">
           {!search && (onUseAutomatic || hasCloudModels) && (

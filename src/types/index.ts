@@ -389,6 +389,10 @@ export interface ProjectPinnedFile {
 }
 
 export interface ProjectProfile {
+  repo?: string;
+  branch?: string;
+  lastDecision?: string;
+  nextStep?: string;
   id: string;
   name: string;
   description: string;

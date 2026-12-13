@@ -8,7 +8,7 @@ import {
   NEW_CHAT_SHORTCUTS,
   type NewChatShortcutId,
 } from '@core/utils/chatUiHelpers';
-import { useWorkspaceTheme } from './workspace';
+import { useWorkspaceAppearance, useWorkspaceTheme } from './workspace';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -44,6 +44,7 @@ export function NewChatHeroMobile({
 
 }: NewChatHeroMobileProps) {
   const theme = useWorkspaceTheme();
+  const {reduceTransparency,systemReduceTransparency} = useWorkspaceAppearance();
   const selectedShortcut = getSelectedNewChatShortcut(chatMode);
   const dashOffset = useRef(new Animated.Value(theme.reduceMotion ? 0 : ARC_LEN)).current;
   const lastPlayedKey = useRef<string>('');
@@ -87,7 +88,7 @@ export function NewChatHeroMobile({
           right: 0,
           bottom: 0,
           left: 0,
-          opacity: theme.dark ? 0.32 : 0.45,
+          opacity: reduceTransparency || systemReduceTransparency ? 0 : theme.dark ? 0.22 : 0.3,
         }}
       >
         <Svg width="100%" height="100%" viewBox="0 0 360 360" preserveAspectRatio="xMidYMid slice">

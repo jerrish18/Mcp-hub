@@ -644,6 +644,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
 
   const handleStartFreshChat = () => {
     startNewConversation(activeAgent.id, activeModel.id);
+    if (activeProject) setConversationProject(activeProject.id);
   };
 
   const handleFilesSelected = async (files: FileList | File[]) => {
@@ -1653,7 +1654,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
               className="chat-thread flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 pt-5 pb-8 space-y-5"
             >
               {(!activeConv || activeConv.messages.length === 0) && (
-                <NewChatHero recent={conversations.filter(c=>c.id!==activeConv?.id && c.messages.length>0).slice(0,3)}
+                <NewChatHero project={activeProject} edit={()=>setProjectsModalOpen(true)} recent={conversations.filter(c=>c.id!==activeConv?.id && c.messages.length>0).slice(0,3)}
                   select={selectConversation} connected={servers.filter(s=>s.enabled && s.status==='connected' && s.id!=='srv_sandbox').length}/>
               )}
 
@@ -3272,6 +3273,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         agents={agents}
         servers={servers}
         onSelectProject={(projectId) => setConversationProject(projectId)}
+        knownSecrets={Object.values(providerKeys)}
         onSaveProject={saveProject}
         onDeleteProject={deleteProject}
       />

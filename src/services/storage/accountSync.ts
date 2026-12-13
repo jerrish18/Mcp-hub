@@ -306,7 +306,7 @@ export async function fetchRemoteWorkspace(
       id: String(data.id ?? d.id),
       title: String(data.title ?? 'New Chat'),
       agentId: String(data.agentId ?? 'agent_general'),
-      modelId: String(data.modelId ?? 'demo-sandbox'),
+      modelId: String(data.modelId ?? 'cloud-auto'),
       effort: (data.effort ?? 'medium') as Conversation['effort'],
       chatMode: (data.chatMode ?? 'professional') as Conversation['chatMode'],
       knowledgeSource: (data.knowledgeSource ?? 'auto') as Conversation['knowledgeSource'],
@@ -415,7 +415,7 @@ export async function fetchRemoteWorkspace(
       ? (stateData.savedPrompts as SavedPrompt[])
       : undefined,
     projects: Array.isArray(stateData?.projects)
-      ? (stateData.projects as ProjectProfile[])
+      ? sanitizeProjectsForSync(stateData.projects as ProjectProfile[])
       : undefined,
     conversations,
     savedStudyNotes,

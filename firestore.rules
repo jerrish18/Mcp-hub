@@ -126,6 +126,14 @@ service cloud.firestore {
         && (!('codeOrchestration' in settings) || isValidCodeOrchestration(settings.codeOrchestration));
     }
 
+    function isValidProject(project) {
+      return project is map
+        && project.get('repo', '') is string && project.get('repo', '').size() <= 200
+        && project.get('branch', '') is string && project.get('branch', '').size() <= 200
+        && project.get('lastDecision', '') is string && project.get('lastDecision', '').size() <= 500
+        && project.get('nextStep', '') is string && project.get('nextStep', '').size() <= 500;
+    }
+
     function isValidWorkspaceState(data, userId) {
       return data.keys().hasAll([
           'ownerId',
@@ -166,7 +174,7 @@ service cloud.firestore {
         && data.dismissedDefaultServerIds.size() <= 50
         && (data.dismissedDefaultServerIds.size() == 0 || data.dismissedDefaultServerIds[0] is string)
         && (!('savedPrompts' in data) || (data.savedPrompts is list && data.savedPrompts.size() <= 100 && (data.savedPrompts.size() == 0 || data.savedPrompts[0] is map)))
-        && (!('projects' in data) || (data.projects is list && data.projects.size() <= 50 && (data.projects.size() == 0 || data.projects[0] is map)))
+        && (!('projects' in data) || (data.projects is list && data.projects.size() <= 50 && (data.projects.size() == 0 || isValidProject(data.projects[0]))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

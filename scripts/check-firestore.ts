@@ -14,6 +14,8 @@ Object.defineProperty(auth, 'currentUser', { value: { uid: id, emailVerified: tr
 const snapshot: WorkspaceSnapshot = {
   agents: [], servers: [], dynamicModels: [], dismissedDefaultServerIds: [], savedStudyNotes: [],
   updatedAt: Date.now(), settings: DEFAULT_SETTINGS,
+  projects: [{id:'proj_1',name:'Hub',instructions:'',description:'',pinnedFiles:[],repo:'team/hub',
+    branch:'main',lastDecision:'Use local drafts',nextStep:'Review changes',updatedAt:Date.now()}],
   conversations: [{
     id: 'testchat', agentId: 'agent_general', title: 'Long conversation', modelId: 'demo-sandbox',
     effort: 'medium', chatMode: 'general', knowledgeSource: 'auto', studyInstructions: '',
@@ -27,10 +29,13 @@ try {
   await assert.rejects(getDoc(doc(db, 'users', 'another', 'conversations', 'testchat')), /permission/i);
   await pushRemoteWorkspace(user, snapshot);
   const loaded = await fetchRemoteWorkspace(user);
+  assert.equal(loaded?.projects?.[0].nextStep,'Review changes');
+  delete snapshot.projects![0].nextStep;
   assert.deepEqual(loaded?.conversations?.[0].messages.map(m => m.id), snapshot.conversations[0].messages.map(m => m.id));
   snapshot.conversations[0].messages.splice(49);
   snapshot.conversations[0].updatedAt++;
   await pushRemoteWorkspace(user, snapshot);
+  assert.equal((await fetchRemoteWorkspace(user))?.projects?.[0].nextStep,undefined);
   assert.equal((await fetchRemoteWorkspace(user))?.conversations?.[0].messages.length, 49);
   assert.equal((await getDoc(doc(db, 'users', id, 'conversations', 'testchat', 'pages', '0'))).exists(), false);
   await deleteRemoteConversation(user, 'testchat');

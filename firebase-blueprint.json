@@ -118,7 +118,17 @@
         },
         "projects": {
           "type": "array",
-          "description": "User workspace projects with instructions and pinned files (max 50)"
+          "description": "Workspace projects with optional user-saved context",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "repo": { "type": "string", "maxLength": 200 },
+              "branch": { "type": "string", "maxLength": 200 },
+              "lastDecision": { "type": "string", "maxLength": 500 },
+              "nextStep": { "type": "string", "maxLength": 500 }
+            }
+          }
         },
         "createdAt": {
           "type": "string",

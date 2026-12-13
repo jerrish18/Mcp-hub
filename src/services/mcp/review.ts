@@ -57,7 +57,7 @@ export function reviewAnswer(ref: PullRef, review: Review): Partial<ChatMessage>
 
 export async function tryReview(text:string, history:ChatMessage[], context:ReviewContext, signal:AbortSignal) {
   const prior = history.slice().reverse().find(m => m.modelId === 'github-review');
-  const ref = pullReference(text, prior?.citations?.[0]?.title.split(' ')[0] || (context.project as {repo?:string} | null)?.repo);
+  const ref = pullReference(text, prior?.citations?.[0]?.title.split(' ')[0] || context.project?.repo);
   if (!ref) return null;
   if (ref === 'missing') return {content:'Which repository? Send the GitHub PR link or include owner/repo with the PR number.'};
   try {

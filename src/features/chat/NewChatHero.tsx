@@ -1,13 +1,16 @@
-import type { Conversation } from '../../types';
+import { memoryKeys, memoryLabels } from '../../utils/projectMemory';
+import type { Conversation, ProjectProfile } from '../../types';
 
-export function NewChatHero({recent, select, connected}: {
+export function NewChatHero({recent, select, connected, project, edit}: {
+  project?: ProjectProfile|null; edit:()=>void;
   recent:Conversation[]; select:(id:string)=>void; connected:number;
 }) {
   return (
     <div
       data-testid="new-chat-hero"
-      className="chat-empty relative w-full max-w-2xl mx-auto px-2 sm:px-4 pt-4 pb-3 text-center flex flex-col items-center gap-4"
+      className="chat-empty chat-hero-stage relative w-full max-w-2xl mx-auto px-2 sm:px-4 pt-4 pb-3 text-center flex flex-col items-center gap-4"
     >
+      <div aria-hidden="true" className="chat-hero-grid-bg" />
       {/* Focal Headline + Single Indigo-to-Cyan Framing Arc */}
       <div className="relative w-full flex flex-col items-center pt-2 pb-1">
         <svg
@@ -38,6 +41,10 @@ export function NewChatHero({recent, select, connected}: {
         </h1>
       </div>
 
+      {project && <button onClick={edit} className="w-full max-w-md rounded-2xl border border-[var(--m3-outline)] bg-[var(--m3-surface-container)] p-4 text-left text-sm">
+        <strong>Pinned · {project.name}</strong>
+        {memoryKeys.map(key=>project[key] && <span key={key} className="mt-1 block break-words">{memoryLabels[key]} · {project[key]}</span>)}
+      </button>}
       {connected > 0 && <p className="text-xs text-[var(--hub-muted)]">{connected} connected</p>}
       {!!recent.length && <section className="w-full max-w-md text-left">
         <h2 className="mb-2 text-xs font-semibold text-[var(--hub-muted)]">Recent chats</h2>

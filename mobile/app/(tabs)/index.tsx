@@ -1444,6 +1444,8 @@ export default function MobileChatScreen() {
             autoCorrect={false}
             placeholder="Search models or providers"
             accessibilityLabel="Search models"
+            autoCapitalize="none"
+            clearButtonMode="while-editing"
             placeholderTextColor={theme.muted}
             style={{
               minHeight: 44,
@@ -1455,6 +1457,9 @@ export default function MobileChatScreen() {
               borderRadius: 12,
             }}
           />
+          <Text accessibilityLiveRegion="polite" style={{color:theme.muted,fontSize:12}}>
+            {query ? visibleModels.length + ' available matches' : 'Current · ' + getShortModelName(model)}
+          </Text>
           <Pressable
             accessibilityRole="button"
             onPress={() => {

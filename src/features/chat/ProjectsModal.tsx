@@ -1,3 +1,4 @@
+import { memoryLabels, memoryKeys, projectMemory, type ProjectMemory } from '../../utils/projectMemory';
 import { useState } from 'react';
 import { Check, FileText, FolderKanban, Plus, Trash2, Upload, X } from 'lucide-react';
 import type { AgentProfile, McpServerConfig, ProjectPinnedFile, ProjectProfile } from '../../types';
@@ -11,6 +12,7 @@ interface ProjectsModalProps {
   activeProjectId: string | null;
   agents: AgentProfile[];
   servers: McpServerConfig[];
+  knownSecrets: string[];
   onSelectProject: (projectId: string | null) => void;
   onSaveProject: (project: Omit<ProjectProfile, 'id' | 'updatedAt'> & { id?: string }) => ProjectProfile;
   onDeleteProject: (projectId: string) => void;
@@ -24,9 +26,13 @@ export function ProjectsModal({
   agents,
   servers,
   onSelectProject,
+  knownSecrets,
   onSaveProject,
   onDeleteProject,
 }: ProjectsModalProps) {
+  const [memory, setMemory] = useState<ProjectMemory>({});
+  const clean = projectMemory(memory, knownSecrets);
+  const invalid = memoryKeys.some(k => memory[k]?.trim() && !clean[k]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -42,6 +48,7 @@ export function ProjectsModal({
   const previewFile = pinnedFiles.find(file => file.id === previewFileId);
 
   const resetForm = () => {
+    setMemory({});
     setEditingId(null);
     setName('');
     setDescription('');
@@ -56,6 +63,7 @@ export function ProjectsModal({
   };
 
   const loadForEdit = (proj: ProjectProfile) => {
+    setMemory(projectMemory(proj,knownSecrets));
     setEditingId(proj.id);
     setName(proj.name);
     setDescription(proj.description);
@@ -98,8 +106,9 @@ export function ProjectsModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || invalid) return;
     const saved = onSaveProject({
+      ...clean,
       id: editingId ?? undefined,
       name: name.trim(),
       description: description.trim(),
@@ -206,7 +215,7 @@ export function ProjectsModal({
                         }}
                         className="min-h-[44px] px-3.5 rounded-full text-xs font-semibold"
                       >
-                        {isActive ? 'Unlink' : 'Use'}
+                        {isActive ? 'Unpin' : 'Pin'}
                       </button>
                       <button
                         type="button"
@@ -302,6 +311,20 @@ export function ProjectsModal({
             className="w-full p-3 rounded-xl border text-xs text-slate-900 dark:text-white"
           />
 
+          <fieldset className="space-y-3 rounded-xl border border-[var(--m3-outline)] p-3">
+            <legend className="px-2 text-sm font-semibold">Pick up where I left off</legend>
+            <p className="text-xs">Pinned projects carry into new chats. Save to update or forget these details. They sync with your account.</p>
+            {memoryKeys.map(key => <div key={key} className="flex items-end gap-2">
+              <label className="min-w-0 flex-1 text-xs">{memoryLabels[key]}
+                <input value={memory[key] ?? ''} onChange={e=>setMemory({...memory,[key]:e.target.value})}
+                  maxLength={key==='repo' || key==='branch' ? 200 : 500}
+                  className="mt-1 block min-h-11 w-full rounded-lg border border-[var(--m3-outline)] bg-transparent px-3 text-sm"/>
+              </label>
+              <button type="button" disabled={!memory[key]} className="min-h-11 text-xs disabled:opacity-50"
+                aria-label={'Forget '+memoryLabels[key]} onClick={()=>setMemory({...memory,[key]:''})}>Forget</button>
+            </div>)}
+            {invalid && <p role="alert">Remove credentials and use owner/repo for the repository.</p>}
+          </fieldset>
           {/* Pinned RAG Files */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -429,7 +452,7 @@ export function ProjectsModal({
 
           <div className="pt-1 flex justify-end">
             <button
-              type="submit"
+              type="submit" disabled={!name.trim() || invalid}
               data-testid="project-save-btn"
               style={{
                 backgroundColor: 'var(--m3-primary)',
@@ -437,7 +460,7 @@ export function ProjectsModal({
               }}
               className="min-h-[44px] px-5 rounded-full text-xs font-semibold hover:opacity-90"
             >
-              {editingId ? 'Save & Activate Project' : 'Create & Activate Project'}
+              {editingId ? 'Save & Pin Project' : 'Create & Pin Project'}
             </button>
           </div>
         </form>
